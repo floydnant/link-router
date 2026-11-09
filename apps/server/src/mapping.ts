@@ -26,9 +26,9 @@ export type Field = keyof typeof ALLOWED_TYPES;
 export type Mapping = Record<Field, string | null>;
 const preferences: Partial<Record<Field, RegExp>> = {
   url: /url|link/i,
-  tags: /tags?/i,
+  tags: /^(tags?|labels?)$/i,
   description: /desc|summary|excerpt/i,
-  site: /site|domain|source site|website/i,
+  site: /site|domain|website/i,
   type: /^type$|kind|category/i,
   source: /^source$|via|from/i,
 };
@@ -37,12 +37,16 @@ export function allows(field: Field, property: NotionProperty): boolean {
 }
 export function autoMap(schema: DataSource): Mapping {
   const mapping = {} as Mapping;
+  const used = new Set<string>(); // never map one Notion property to two fields
   for (const field of Object.keys(ALLOWED_TYPES) as Field[]) {
-    const candidates = Object.entries(schema.properties).filter(([, prop]) => allows(field, prop));
+    const candidates = Object.entries(schema.properties).filter(
+      ([name, prop]) => allows(field, prop) && !used.has(name),
+    );
     const preferred = preferences[field];
     const match = preferred ? candidates.find(([name]) => preferred.test(name)) : candidates[0];
     mapping[field] =
       (match ?? (['title', 'url', 'tags'].includes(field) ? candidates[0] : undefined))?.[0] ?? null;
+    if (mapping[field]) used.add(mapping[field]);
   }
   return mapping;
 }
@@ -67,7 +71,14 @@ export function normalizeTags(tags: string[], existing: { name: string }[] = [])
     return [known.get(key) ?? clean];
   });
 }
+// Notion limits: 2000 chars per rich-text object (max 100 per array), 2000 chars per URL.
 const richText = (value: string) => [{ type: 'text', text: { content: value.slice(0, 2000) } }];
+const longText = (value: string) =>
+  (value.match(/[\s\S]{1,2000}/g) ?? [])
+    .slice(0, 100)
+    .map((content) => ({ type: 'text', text: { content } }));
+const notionUrl = (value: string | undefined) =>
+  value && value.length <= 2000 && httpUrl(value) ? value : undefined;
 export function buildPagePayload(
   dataSourceId: string,
   mapping: Mapping,
@@ -79,7 +90,7 @@ export function buildPagePayload(
   const fields = validMapping(mapping, schema);
   const values = {
     title: meta.title ?? request.url,
-    url: request.url,
+    url: notionUrl(request.url),
     description: meta.description,
     site: siteName(request.url, meta),
     type: inferType(request.url, meta),
@@ -103,18 +114,18 @@ export function buildPagePayload(
     else if (prop.type === 'select' && optionName(value))
       properties[name] = { select: { name: optionName(value) } };
   }
-  const children: unknown[] = [{ object: 'block', type: 'bookmark', bookmark: { url: request.url } }];
+  const children: unknown[] = [];
+  if (notionUrl(request.url))
+    children.push({ object: 'block', type: 'bookmark', bookmark: { url: request.url } });
   if (request.note)
-    children.push({ object: 'block', type: 'quote', quote: { rich_text: richText(request.note) } });
+    children.push({ object: 'block', type: 'quote', quote: { rich_text: longText(request.note) } });
+  const icon = notionUrl(meta.favicon);
+  const cover = notionUrl(meta.image);
   return {
     parent: { type: 'data_source_id', data_source_id: dataSourceId },
     properties,
     children,
-    ...(meta.favicon && httpUrl(meta.favicon)
-      ? { icon: { type: 'external', external: { url: meta.favicon } } }
-      : {}),
-    ...(meta.image && httpUrl(meta.image)
-      ? { cover: { type: 'external', external: { url: meta.image } } }
-      : {}),
+    ...(icon ? { icon: { type: 'external', external: { url: icon } } } : {}),
+    ...(cover ? { cover: { type: 'external', external: { url: cover } } } : {}),
   };
 }

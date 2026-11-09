@@ -410,7 +410,11 @@ web.get('/app/destinations/:id', async (c) => {
               <button>Make default</button>
             </form>
           )}
-          <form action={`/app/destinations/${destination.id}/delete`} method="post">
+          <form
+            action={`/app/destinations/${destination.id}/delete`}
+            method="post"
+            onsubmit="return confirm('Delete this destination? Notion pages are kept.')"
+          >
             <button>Delete destination</button>
           </form>
         </div>

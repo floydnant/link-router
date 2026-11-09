@@ -7,18 +7,23 @@ import { normalizeTags, buildPagePayload } from './mapping';
 import type { Mapping } from './mapping';
 import { resolveMetadata } from './metadata/fetch';
 import type { Fetcher } from './metadata/fetch';
-import { clientFor, NotionError } from './notion';
+import { clientFor, NotionClient, NotionError } from './notion';
 import type { NotionPage } from './notion';
 import { destinationFor, connectionFor, schemaFor } from './store';
+
+/**
+ * Records the capture first, then delivers it to one destination. Every outcome
+ * (delivered, duplicate, failed) leaves a capture + delivery row behind.
+ */
 export async function capture(
   env: Bindings,
   userId: string,
   input: CaptureRequest,
   fetcher: Fetcher = fetch,
 ): Promise<CaptureResponse> {
-  const captureId = id('cap'),
-    deliveryId = id('dlv'),
-    timestamp = now();
+  const captureId = id('cap');
+  const deliveryId = id('dlv');
+  const timestamp = now();
   const request = {
     ...input,
     url: cleanUrl(input.url),
@@ -27,7 +32,8 @@ export async function capture(
   };
   const normalized = normalizeUrl(input.url);
   await env.DB.prepare(
-    "INSERT INTO captures (id,user_id,url,normalized_url,title,note,tags_json,source,metadata_json,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,'pending',?)",
+    `INSERT INTO captures (id, user_id, url, normalized_url, title, note, tags_json, source, metadata_json, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
   )
     .bind(
       captureId,
@@ -42,91 +48,125 @@ export async function capture(
       timestamp,
     )
     .run();
+
   let destination: Destination | undefined;
   let attempts = 0;
   try {
     destination = await destinationFor(env, userId, request.destinationId);
     const connection = await connectionFor(env, userId, destination.connection_id);
     const client = await clientFor(env, connection, fetcher);
-    const metadata = await resolveMetadata(request, fetcher);
-    await env.DB.prepare('UPDATE captures SET title = ?, metadata_json = ? WHERE id = ?')
-      .bind(metadata.title ?? request.url, JSON.stringify(metadata), captureId)
-      .run();
-    let page: NotionPage | undefined,
-      duplicateOf: string | null = null;
-    if (!request.allowDuplicate) {
-      const previous = await env.DB.prepare(
-        "SELECT d.id, d.external_id FROM deliveries d JOIN captures c ON c.id = d.capture_id WHERE c.user_id = ? AND c.normalized_url = ? AND d.destination_id = ? AND d.status = 'delivered' AND d.external_id IS NOT NULL ORDER BY d.created_at DESC LIMIT 1",
-      )
-        .bind(userId, normalized, destination.id)
-        .first<{ id: string; external_id: string }>();
-      if (previous) {
-        try {
-          const existing = await client.page(previous.external_id);
-          if (!existing.in_trash) {
-            page = existing;
-            duplicateOf = previous.id;
-          }
-        } catch (error) {
-          if (!(error instanceof NotionError && error.status === 404)) throw error;
-        }
-      }
-    }
-    if (!page) {
-      let schema = await schemaFor(env, destination, client);
+
+    // Duplicate check before fetching metadata: a re-save shouldn't pay for a page fetch.
+    const duplicate = request.allowDuplicate
+      ? undefined
+      : await findExistingPage(env, client, userId, normalized, destination.id);
+
+    let page: NotionPage;
+    let title: string;
+    if (duplicate) {
+      page = duplicate.page;
+      title = request.title ?? duplicate.title ?? request.url;
+    } else {
+      const metadata = await resolveMetadata(request, fetcher);
+      title = metadata.title ?? request.url;
+      await env.DB.prepare('UPDATE captures SET title = ?, metadata_json = ? WHERE id = ?')
+        .bind(title, JSON.stringify(metadata), captureId)
+        .run();
       const mapping = JSON.parse(destination.mapping_json) as Mapping;
+      const build = async (forceSchema: boolean) =>
+        buildPagePayload(
+          destination!.notion_data_source_id,
+          mapping,
+          await schemaFor(env, destination!, client, forceSchema),
+          request,
+          metadata,
+        );
       attempts++;
       try {
-        page = await client.createPage(
-          buildPagePayload(destination.notion_data_source_id, mapping, schema, request, metadata),
-        );
+        page = await client.createPage(await build(false));
       } catch (error) {
         if (!(error instanceof NotionError && error.code === 'validation_error')) throw error;
-        schema = await schemaFor(env, destination, client, true);
+        // Either the schema changed under us or Notion rejected an icon/cover URL.
+        // Retry once with a fresh schema and without the external images.
         attempts++;
-        page = await client.createPage(
-          buildPagePayload(destination.notion_data_source_id, mapping, schema, request, metadata),
-        );
+        const { icon: _icon, cover: _cover, ...payload } = await build(true);
+        page = await client.createPage(payload);
       }
     }
+
     await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO deliveries (id,capture_id,destination_id,status,external_id,external_url,duplicate_of,attempts,created_at,updated_at) VALUES (?,?,?,'delivered',?,?,?,?,?,?)",
+        `INSERT INTO deliveries (id, capture_id, destination_id, status, external_id, external_url, duplicate_of, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 'delivered', ?, ?, ?, ?, ?, ?)`,
       ).bind(
         deliveryId,
         captureId,
         destination.id,
         page.id,
         page.url,
-        duplicateOf,
+        duplicate?.deliveryId ?? null,
         attempts,
         timestamp,
         now(),
       ),
-      env.DB.prepare("UPDATE captures SET status = 'delivered' WHERE id = ?").bind(captureId),
+      env.DB.prepare(
+        "UPDATE captures SET status = 'delivered', title = COALESCE(title, ?) WHERE id = ?",
+      ).bind(title, captureId),
     ]);
     return {
       id: captureId,
       status: 'delivered',
-      duplicate: !!duplicateOf,
+      duplicate: !!duplicate,
       url: request.url,
-      title: metadata.title ?? request.url,
+      title,
       destination: { id: destination.id, name: destination.name },
       pageUrl: page.url,
     };
   } catch (error) {
-    const message =
-      error instanceof AppError || error instanceof NotionError
-        ? error.message
-        : 'Could not save this link. Please try again.';
+    const known = error instanceof AppError || error instanceof NotionError;
     await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO deliveries (id,capture_id,destination_id,status,error,attempts,created_at,updated_at) VALUES (?,?,?,'failed',?,?,?,?)",
-      ).bind(deliveryId, captureId, destination?.id ?? null, message, attempts, timestamp, now()),
+        `INSERT INTO deliveries (id, capture_id, destination_id, status, error, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 'failed', ?, ?, ?, ?)`,
+      ).bind(
+        deliveryId,
+        captureId,
+        destination?.id ?? null,
+        known ? error.message : `Internal error: ${error instanceof Error ? error.name : 'unknown'}`,
+        attempts,
+        timestamp,
+        now(),
+      ),
       env.DB.prepare("UPDATE captures SET status = 'failed' WHERE id = ?").bind(captureId),
     ]);
-    if (error instanceof AppError)
-      throw new AppError(error.status, error.code, `${message} Capture: ${captureId}`, captureId);
-    throw new AppError(502, 'upstream_error', `${message} Capture: ${captureId}`, captureId);
+    if (error instanceof AppError) throw new AppError(error.status, error.code, error.message, captureId);
+    if (error instanceof NotionError) throw new AppError(502, 'upstream_error', error.message, captureId);
+    throw error; // A bug, not an upstream problem: surface as 500.
+  }
+}
+
+/** The most recent delivered page for this URL, if it still exists (and isn't trashed) in Notion. */
+async function findExistingPage(
+  env: Bindings,
+  client: NotionClient,
+  userId: string,
+  normalizedUrl: string,
+  destinationId: string,
+): Promise<{ page: NotionPage; deliveryId: string; title: string | null } | undefined> {
+  const previous = await env.DB.prepare(
+    `SELECT d.id, d.external_id, c.title FROM deliveries d JOIN captures c ON c.id = d.capture_id
+     WHERE c.user_id = ? AND c.normalized_url = ? AND d.destination_id = ?
+       AND d.status = 'delivered' AND d.external_id IS NOT NULL
+     ORDER BY d.created_at DESC LIMIT 1`,
+  )
+    .bind(userId, normalizedUrl, destinationId)
+    .first<{ id: string; external_id: string; title: string | null }>();
+  if (!previous) return undefined;
+  try {
+    const page = await client.page(previous.external_id);
+    return page.in_trash ? undefined : { page, deliveryId: previous.id, title: previous.title };
+  } catch (error) {
+    if (error instanceof NotionError && error.status === 404) return undefined;
+    throw error;
   }
 }

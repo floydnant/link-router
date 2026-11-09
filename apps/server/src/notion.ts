@@ -188,9 +188,11 @@ export async function clientFor(
               },
               fetcher,
             );
-            if (!token.refresh_token) throw new Error('Missing rotated refresh token');
-            const access = await encrypt(token.access_token, env.ENCRYPTION_KEY),
-              refresh = await encrypt(token.refresh_token, env.ENCRYPTION_KEY);
+            // Notion may return refresh_token: null; then the current one stays valid.
+            const access = await encrypt(token.access_token, env.ENCRYPTION_KEY);
+            const refresh = token.refresh_token
+              ? await encrypt(token.refresh_token, env.ENCRYPTION_KEY)
+              : connection.refresh_token_enc!;
             await env.DB.prepare(
               "UPDATE notion_connections SET access_token_enc = ?, refresh_token_enc = ?, status = 'active', updated_at = ? WHERE id = ?",
             )

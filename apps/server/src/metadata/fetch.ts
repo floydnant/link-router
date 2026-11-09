@@ -3,6 +3,7 @@ import { extractMetadata } from './extract';
 import { oembedUrl } from './providers';
 import { httpUrl } from '../url';
 export type Fetcher = typeof fetch;
+
 const MAX_BYTES = 1_500_000;
 export async function readLimited(response: Response, max = MAX_BYTES): Promise<string> {
   if (!response.body) return '';
@@ -24,52 +25,63 @@ export async function readLimited(response: Response, max = MAX_BYTES): Promise<
   }
   return result;
 }
-export async function fetchMetadata(url: string, fetcher: Fetcher = fetch): Promise<ClientMetadata> {
-  let html: ClientMetadata = {},
-    embed: ClientMetadata = {};
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+// An honest bot UA: most sites serve their link-preview tags to crawlers.
+const USER_AGENT = 'Mozilla/5.0 (compatible; link-router/1.0)';
+
+async function fetchHtmlMetadata(url: string, fetcher: Fetcher): Promise<ClientMetadata> {
   try {
     const response = await fetcher(url, {
       redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; LinkRouter/1.0; +https://github.com/topics/link-router)',
-        Accept: 'text/html',
-      },
+      signal: AbortSignal.timeout(8000),
+      headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
     });
-    if (response.ok && response.headers.get('content-type')?.toLowerCase().includes('text/html'))
-      html = extractMetadata(response.url || url, await readLimited(response));
-    else await response.body?.cancel();
+    if (response.ok && response.headers.get('content-type')?.toLowerCase().includes('text/html')) {
+      return extractMetadata(response.url || url, await readLimited(response));
+    }
+    await response.body?.cancel();
   } catch {
     /* best effort */
-  } finally {
-    clearTimeout(timer);
   }
-  if (!html.title) {
-    try {
-      const endpoint = oembedUrl(url);
-      if (endpoint) {
-        const response = await fetcher(endpoint, {
-          signal: AbortSignal.timeout(8000),
-          headers: { Accept: 'application/json' },
-        });
-        if (response.ok) {
-          const data = JSON.parse(await readLimited(response, 100_000)) as Record<string, unknown>;
-          embed = {
-            title: typeof data.title === 'string' ? data.title : undefined,
-            author: typeof data.author_name === 'string' ? data.author_name : undefined,
-            siteName: typeof data.provider_name === 'string' ? data.provider_name : undefined,
-            image: typeof data.thumbnail_url === 'string' ? httpUrl(data.thumbnail_url, url) : undefined,
-          };
-        } else await response.body?.cancel();
-      }
-    } catch {
-      /* best effort */
-    }
-  }
-  return mergeMetadata(embed, html);
+  return {};
 }
+
+async function fetchOembedMetadata(url: string, fetcher: Fetcher): Promise<ClientMetadata> {
+  const endpoint = oembedUrl(url);
+  if (!endpoint) return {};
+  try {
+    const response = await fetcher(endpoint, {
+      signal: AbortSignal.timeout(8000),
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return {};
+    }
+    const data = JSON.parse(await readLimited(response, 100_000)) as Record<string, unknown>;
+    const str = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    return {
+      title: str(data.title),
+      author: str(data.author_name),
+      siteName: str(data.provider_name),
+      image: str(data.thumbnail_url) && httpUrl(str(data.thumbnail_url)!, url),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * HTML and oEmbed run in parallel. For oEmbed providers (YouTube, Spotify, …) the oEmbed
+ * answer wins: their HTML is often a consent wall or bot page when fetched from a datacenter.
+ */
+export async function fetchMetadata(url: string, fetcher: Fetcher = fetch): Promise<ClientMetadata> {
+  const [html, embed] = await Promise.all([
+    fetchHtmlMetadata(url, fetcher),
+    fetchOembedMetadata(url, fetcher),
+  ]);
+  return mergeMetadata(html, embed);
+}
+
 export function mergeMetadata(...items: ClientMetadata[]): ClientMetadata {
   const merged: Record<string, string> = {};
   for (const item of items)
@@ -95,12 +107,11 @@ export async function resolveMetadata(
     title: url.hostname + (url.pathname === '/' ? '' : url.pathname),
     favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=128`,
   };
-  // .ico icons are unreliable in Notion; use Google's PNG conversion.
-  if (fetched.favicon && /\.ico(?:\?|$)/i.test(fetched.favicon)) delete fetched.favicon;
   const result = mergeMetadata(fallback, fetched, client, request.title ? { title: request.title } : {});
   for (const field of ['image', 'favicon', 'canonicalUrl'] as const) {
     if (result[field] && !httpUrl(result[field])) delete result[field];
   }
-  result.favicon ||= fallback.favicon;
+  // .ico icons are unreliable in Notion; use Google's PNG conversion instead.
+  if (!result.favicon || /\.ico(?:[?#]|$)/i.test(result.favicon)) result.favicon = fallback.favicon;
   return result;
 }

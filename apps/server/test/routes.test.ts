@@ -159,21 +159,19 @@ describe('web auth and account isolation', () => {
     const state = new URL(start.headers.get('Location')!).searchParams.get('state');
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          json({
-            access_token: 'notion-secret',
-            refresh_token: 'refresh-secret',
-            bot_id: 'bot',
-            workspace_id: 'workspace',
-            workspace_name: 'Work',
-            owner: {
-              type: 'user',
-              user: { id: 'notion-user', name: 'Ada', person: { email: 'ada@example.com' } },
-            },
-          }),
-        ),
+      vi.fn<typeof fetch>().mockResolvedValue(
+        json({
+          access_token: 'notion-secret',
+          refresh_token: 'refresh-secret',
+          bot_id: 'bot',
+          workspace_id: 'workspace',
+          workspace_name: 'Work',
+          owner: {
+            type: 'user',
+            user: { id: 'notion-user', name: 'Ada', person: { email: 'ada@example.com' } },
+          },
+        }),
+      ),
     );
     const response = await app.request(
       `/auth/notion/callback?state=${state}&code=code`,

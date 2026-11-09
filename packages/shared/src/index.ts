@@ -90,6 +90,8 @@ export interface TagsResponse {
 
 export interface ApiErrorBody {
   error: { code: ApiErrorCode; message: string };
+  /** Set when a capture was recorded but couldn't be delivered (visible in the dashboard). */
+  captureId?: string;
 }
 
 export type ApiErrorCode =

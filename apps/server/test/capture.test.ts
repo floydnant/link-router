@@ -179,6 +179,40 @@ describe('capture delivery with real SQLite queries and mocked fetch', () => {
     expect(payload.properties).not.toHaveProperty('Description');
     expect(await env.DB.prepare('SELECT attempts FROM deliveries').first('attempts')).toBe(2);
   });
+  it('does not fetch page metadata for a duplicate and returns the earlier title', async () => {
+    const { env } = await setup();
+    await capture(
+      env,
+      'usr_1',
+      { url: 'https://example.com/a', metadata: complete },
+      vi.fn<typeof fetch>().mockResolvedValue(json(page)),
+    );
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json(page));
+    const response = await capture(env, 'usr_1', { url: 'https://example.com/a' }, fetcher);
+    expect(response).toMatchObject({ duplicate: true, title: complete.title });
+    expect(fetcher).toHaveBeenCalledOnce(); // only the Notion page lookup
+  });
+  it('retries a validation error without the external icon and cover', async () => {
+    const { env } = await setup();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ code: 'validation_error' }, 400))
+      .mockResolvedValueOnce(json(schema))
+      .mockResolvedValueOnce(json(page));
+    await capture(env, 'usr_1', { url: 'https://example.com', metadata: complete }, fetcher);
+    const retry = JSON.parse(String(fetcher.mock.calls[2]![1]!.body));
+    expect(retry).not.toHaveProperty('icon');
+    expect(retry).not.toHaveProperty('cover');
+    expect(retry.properties.Name.title[0].text.content).toBe(complete.title);
+  });
+  it('records unexpected errors as failed and rethrows them unchanged (500, not upstream)', async () => {
+    const { env } = await setup();
+    await env.DB.prepare("UPDATE destinations SET mapping_json = 'not json'").run();
+    await expect(
+      capture(env, 'usr_1', { url: 'https://example.com', metadata: complete }, vi.fn<typeof fetch>()),
+    ).rejects.toBeInstanceOf(SyntaxError);
+    expect(await env.DB.prepare('SELECT status FROM captures').first('status')).toBe('failed');
+  });
   it('records failure when no destination exists and does not call Notion', async () => {
     const { env } = await setup();
     await env.DB.prepare('DELETE FROM destinations').run();

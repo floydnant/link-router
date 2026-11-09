@@ -47,7 +47,7 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
      --data '{"url":"https://example.com","tags":["Reading"],"source":"api"}'
    ```
 
-   `/app/captures` shows the latest 50 captures and delivery errors. Re-saving an existing URL in the same destination returns the page with `duplicate: true` if it still exists. A failed delivery returns an API error containing the capture id in its message and an additive `captureId` field. There is no automatic delivery retry/cron in v1.
+   `/app/captures` shows the latest 50 captures and delivery errors. Re-saving an existing URL in the same destination returns the page with `duplicate: true` if it still exists. A failed delivery returns an API error with a `captureId` field; the capture and its error are listed in `/app/captures`. There is no automatic delivery retry/cron in v1.
 
 Public pages and unauthenticated API behavior can be tested without a Notion token:
 
@@ -102,7 +102,7 @@ Do not upload `DEV_NOTION_TOKEN` in production. If you previously did so, remove
 
    For example: `https://link-router.example.workers.dev/auth/notion/callback`. The server sends this exact URI both when authorizing and exchanging the code. For local OAuth testing, add `http://localhost:8787/auth/notion/callback` if Notion permits it; otherwise use the deployed Worker. Internal integration dev login remains the easiest local option.
 
-3. Set the integration's website URL to `<PUBLIC_URL>/terms`, privacy-policy URL to `<PUBLIC_URL>/privacy`, and terms-of-use URL to `<PUBLIC_URL>/terms`. Verify these are publicly reachable and the GitHub contact link is correct before distributing the integration.
+3. Set the integration's website URL to `<PUBLIC_URL>`, privacy-policy URL to `<PUBLIC_URL>/privacy`, and terms-of-use URL to `<PUBLIC_URL>/terms`. Verify these are publicly reachable and the GitHub contact link is correct before distributing the integration.
 4. Copy the OAuth client id into `NOTION_CLIENT_ID` in `wrangler.jsonc`. Save the OAuth client secret:
 
    ```sh
@@ -115,7 +115,7 @@ Do not upload `DEV_NOTION_TOKEN` in production. If you previously did so, remove
 5. Visit the Worker, choose Connect Notion, authorize a workspace and select/share the databases you want available. The callback identifies users by Notion's owner user id, encrypts access/refresh tokens, and creates a 30-day web session. Connecting another workspace under the same Notion identity adds a connection. Reconnecting a workspace updates its tokens.
 6. Add a destination from the discovered **data sources**, review the mapping, and create a device key. If no sources appear, check the database's Notion connections and the integration's content permissions. Notion API requests use `Notion-Version: 2026-03-11`, data-source search/schema endpoints, and a `data_source_id` page parent.
 
-On a Notion 401, the server tries one refresh, stores both rotated tokens, and retries once. A persistent failure marks the connection as needing reauthorization; reconnect through the dashboard. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
+On a Notion 401, the server tries one refresh, stores the new access token (and the new refresh token, if Notion rotated it), and retries once. A persistent failure marks the connection as needing reauthorization; reconnect through the dashboard. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
 
 ## 4. Validation and operational notes
 
@@ -126,6 +126,6 @@ pnpm --filter @link-router/server test
 
 Tests use real SQLite migrations/queries and mocked fetch; they do not claim that real Notion credentials work. Node may emit an experimental SQLite warning. Pure modules cover metadata parsing/fetch merging, URL normalization, type inference, mapping, and page payload construction. Delivery tests cover duplicates, metadata failures, schema refresh, and OAuth refresh.
 
-Metadata HTML is best effort: an 8-second timeout, 1.5 MB read limit, provider oEmbed fallback, and URL-only fallback prevent preview failures from blocking captures. Schema caching lasts at most ten minutes, with one refresh/rebuild on a Notion validation error. Rate limits respect Retry-After for one retry up to 30 seconds; longer waits fail and are visible in capture history. Request bodies are limited to 128 KB. Tags/select names remove commas and enforce Notion limits.
+Metadata HTML is best effort: an 8-second timeout, 1.5 MB read limit, oEmbed for known providers (fetched in parallel; it wins over their HTML), and URL-only fallback prevent preview failures from blocking captures. Schema caching lasts at most ten minutes, with one refresh/rebuild on a Notion validation error. Rate limits respect Retry-After for one retry up to 30 seconds; longer waits fail and are visible in capture history. Request bodies are limited to 128 KB. Tags/select names remove commas and enforce Notion limits.
 
 Authentication is either a web session or a per-device API key; the API ignores session cookies and enables wildcard CORS for bearer clients. Revoking a key affects that device only. Destination deletion keeps captures/deliveries and clears their destination reference; it never deletes Notion pages. Account deletion is a manual operator action requested through GitHub in this version. Retry jobs, alternate destinations, self-service account deletion, and billing are outside v1.

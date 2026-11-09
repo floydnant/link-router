@@ -24,7 +24,10 @@ export async function sessionUser(c: Context<AppEnv>): Promise<User | null> {
 }
 export async function startSession(c: Context<AppEnv>, userId: string): Promise<void> {
   const previous = getCookie(c, SESSION_COOKIE);
-  if (previous) await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(previous).run();
+  // Drop the replaced session and any of this user's expired ones (no cron needed).
+  await c.env.DB.prepare('DELETE FROM sessions WHERE id = ? OR (user_id = ? AND expires_at <= ?)')
+    .bind(previous ?? '', userId, now())
+    .run();
   const session = id('ses');
   const expires = new Date(Date.now() + 30 * 86400000).toISOString();
   await c.env.DB.prepare('INSERT INTO sessions (id,user_id,created_at,expires_at) VALUES (?,?,?,?)')

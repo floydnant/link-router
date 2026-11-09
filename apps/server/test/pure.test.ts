@@ -59,7 +59,7 @@ describe('HTML extraction', () => {
         'https://example.com/',
         '<title>A &amp; B</title><meta name="twitter:title" content="Tweet"><meta name="twitter:image" content="data:image/png;base64,xx">',
       ),
-    ).toMatchObject({ title: 'Tweet', favicon: 'https://example.com/favicon.ico' });
+    ).toEqual({ title: 'Tweet' }); // no image (data: URL) and no guessed /favicon.ico
     expect(
       extractMetadata('https://example.com/', '<meta property="og:image" content="javascript:alert(1)">')
         .image,
@@ -156,6 +156,38 @@ describe('mapping and page payload', () => {
         schema.properties.Tags!.multi_select!.options,
       ),
     ).toEqual(['TypeScript', 'a b']);
+  });
+  it('auto-maps tags only by exact-ish name or as fallback, never one property twice', () => {
+    const props = (entries: [string, string][]) =>
+      Object.fromEntries(entries.map(([name, type]) => [name, { id: name, name, type }]));
+    // "Stage" contains "tag" but must not win over the real Tags property.
+    const mapping = autoMap({
+      ...schema,
+      properties: props([
+        ['Name', 'title'],
+        ['Stage', 'multi_select'],
+        ['Labels', 'multi_select'],
+        ['Source site', 'select'],
+      ]),
+    });
+    expect(mapping).toMatchObject({ tags: 'Labels', site: 'Source site', source: null });
+  });
+  it('drops values that exceed Notion URL limits and splits long notes', () => {
+    const long = `https://example.com/${'a'.repeat(2100)}`;
+    const payload = buildPagePayload(
+      'source-1',
+      autoMap(schema),
+      schema,
+      { url: long, note: 'n'.repeat(4500) },
+      { favicon: long, image: long },
+    ) as Record<string, any>;
+    expect(payload).not.toHaveProperty('icon');
+    expect(payload).not.toHaveProperty('cover');
+    expect(payload.properties).not.toHaveProperty('URL');
+    expect(payload.children).toHaveLength(1); // no bookmark, just the note
+    expect(payload.children[0].quote.rich_text.map((t: any) => t.text.content.length)).toEqual([
+      2000, 2000, 500,
+    ]);
   });
 });
 describe('token encryption and device keys', () => {

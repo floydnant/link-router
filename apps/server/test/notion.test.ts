@@ -61,6 +61,25 @@ describe('Notion client', () => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(needsReauth).toHaveBeenCalledOnce();
   });
+  it('keeps the current refresh token when Notion does not rotate it', async () => {
+    const { env, sqlite } = database();
+    try {
+      await seed(env, true);
+      const connection = (await env.DB.prepare('SELECT * FROM notion_connections').first<Connection>())!;
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({}, 401))
+        .mockResolvedValueOnce(json({ access_token: 'access-new', refresh_token: null }))
+        .mockResolvedValueOnce(json({ id: 'page', url: 'https://notion.so/page' }));
+      expect(await (await clientFor(env, connection, fetcher)).page('page')).toHaveProperty('id', 'page');
+      const saved = (await env.DB.prepare('SELECT * FROM notion_connections').first<Connection>())!;
+      expect(saved.status).toBe('active');
+      expect(await decrypt(saved.access_token_enc, KEY)).toBe('access-new');
+      expect(await decrypt(saved.refresh_token_enc!, KEY)).toBe('refresh-old');
+    } finally {
+      sqlite.close();
+    }
+  });
   it('stores both rotated tokens encrypted in D1', async () => {
     const { env, sqlite } = database();
     try {

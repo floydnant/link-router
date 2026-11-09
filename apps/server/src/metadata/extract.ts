@@ -103,26 +103,22 @@ export function extractMetadata(url: string, html: string): ClientMetadata {
     }
     for (const node of json) visit(node);
     icons.sort((a, b) => b.priority - a.priority || b.size - a.size);
+    // Resolve relative URLs, but never let an empty value resolve to the page itself.
+    const resolve = (value: string | undefined) => (value ? httpUrl(value, url) : undefined);
     const result: ClientMetadata = {
       title: meta['og:title'] || meta['twitter:title'] || text(title) || ld.title,
       description:
         meta['og:description'] || meta['twitter:description'] || meta.description || ld.description,
       siteName: meta['og:site_name'],
-      image: httpUrl(
-        meta['og:image'] || meta['twitter:image'] || meta['twitter:image:src'] || ld.image || '',
-        url,
-      ),
-      favicon: icons[0]?.href || httpUrl('/favicon.ico', url),
-      canonicalUrl: canonical || httpUrl(meta['og:url'] || '', url),
+      image: resolve(meta['og:image'] || meta['twitter:image'] || meta['twitter:image:src'] || ld.image),
+      // No /favicon.ico guess: resolveMetadata() substitutes a PNG fallback that Notion renders.
+      favicon: icons[0]?.href,
+      canonicalUrl: canonical || resolve(meta['og:url']),
       author: meta['article:author'] || meta.author || ld.author,
       publishedAt: meta['article:published_time'] || ld.publishedAt,
       ogType: meta['og:type'],
       lang,
     };
-    // Empty URLs must not resolve to the page itself.
-    if (!meta['og:image'] && !meta['twitter:image'] && !meta['twitter:image:src'] && !ld.image)
-      delete result.image;
-    if (!canonical && !meta['og:url']) delete result.canonicalUrl;
     return Object.fromEntries(Object.entries(result).filter(([, v]) => v !== undefined));
   } catch {
     return {};
