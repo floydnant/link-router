@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="de"><head>
+<base href="https://news.example/stories/42">
+<script type="application/ld+json">not valid JSON</script>
+<script type="application/ld+json">
+[{"@context":"https://schema.org","@graph":[
+  {"@type":"WebSite","name":"The whole site"},
+  {"@type":"NewsArticle","headline":"The actual article","description":"Structured summary",
+   "image":[{"@type":"ImageObject","contentUrl":"/media/cover.webp"}],
+   "author":[{"name":"Anne"},{"name":"Ben"}],"datePublished":"2026-10-01"}
+]}]
+</script>
+<link rel="icon" href="javascript:alert(1)">
+</head><body><h1>The actual article</h1></body></html>
