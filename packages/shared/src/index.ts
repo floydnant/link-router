@@ -1,0 +1,102 @@
+/**
+ * Public API contract between the link-router server and its clients
+ * (browser extension, Apple Shortcuts, future clients).
+ *
+ * All API routes live under /api/v1 and authenticate with
+ * `Authorization: Bearer <api key>`.
+ */
+
+export const API_VERSION = "v1";
+
+/** Where a capture came from. Free-form on the wire, but clients should use these. */
+export type CaptureSource = "extension" | "ios" | "macos" | "shortcut" | "api" | (string & {});
+
+/**
+ * Metadata a client already extracted (e.g. the extension reads it from the live DOM,
+ * which also works for pages behind logins or bot protection).
+ * Every field is optional; the server merges this over what it fetches itself.
+ */
+export interface ClientMetadata {
+  title?: string;
+  description?: string;
+  siteName?: string;
+  /** Absolute URL of the preview image (og:image / twitter:image). */
+  image?: string;
+  /** Absolute URL of the best favicon (prefer apple-touch-icon / PNG over .ico). */
+  favicon?: string;
+  /** Canonical URL (link[rel=canonical] or og:url). */
+  canonicalUrl?: string;
+  author?: string;
+  /** ISO 8601 if known. */
+  publishedAt?: string;
+  /** og:type, e.g. "article", "video.other", "music.song". */
+  ogType?: string;
+  lang?: string;
+}
+
+/** POST /api/v1/captures */
+export interface CaptureRequest {
+  url: string;
+  /** User-edited title. Wins over any extracted title. */
+  title?: string;
+  /** Optional note; written into the Notion page body. */
+  note?: string;
+  /** Tag names. Unknown tags are created in the destination. */
+  tags?: string[];
+  source?: CaptureSource;
+  /** Destination id; omitted = the user's default destination. */
+  destinationId?: string;
+  metadata?: ClientMetadata;
+  /**
+   * When the same (normalized) URL was already saved to this destination and the
+   * Notion page still exists, the server returns the existing page with
+   * `duplicate: true` instead of creating a new one — unless this is true.
+   */
+  allowDuplicate?: boolean;
+}
+
+export type CaptureStatus = "pending" | "delivered" | "failed";
+
+export interface CaptureResponse {
+  id: string;
+  status: CaptureStatus;
+  duplicate: boolean;
+  url: string;
+  title: string;
+  destination: { id: string; name: string };
+  /** Link to the created/existing page (Notion web URL). */
+  pageUrl?: string;
+  error?: string;
+}
+
+export interface DestinationSummary {
+  id: string;
+  name: string;
+  kind: "notion";
+  isDefault: boolean;
+}
+
+/** GET /api/v1/me */
+export interface MeResponse {
+  user: { id: string; name: string | null; email: string | null; avatarUrl: string | null };
+  destinations: DestinationSummary[];
+}
+
+/** GET /api/v1/tags?destinationId=… (also supports ?format=text → newline-separated names) */
+export interface TagsResponse {
+  destinationId: string;
+  tags: { name: string; color?: string }[];
+}
+
+export interface ApiErrorBody {
+  error: { code: ApiErrorCode; message: string };
+}
+
+export type ApiErrorCode =
+  | "unauthorized"
+  | "bad_request"
+  | "not_found"
+  | "no_destination"
+  | "destination_unavailable"
+  | "upstream_error"
+  | "internal";
