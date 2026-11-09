@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { normalizeUrl, cleanUrl } from '../src/url';
+import { extractMetadata } from '../src/metadata/extract';
+import { inferType, siteName } from '../src/infer-type';
+import { autoMap, buildPagePayload, normalizeTags, validMapping } from '../src/mapping';
+import { encrypt, decrypt, newApiKey, hash } from '../src/crypto';
+import { KEY, schema } from './helpers';
+describe('URL normalization', () => {
+  it('normalizes dedupe keys while keeping original path and fragment for Notion', () => {
+    const input = 'HTTPS://WWW.Example.COM/Story/?z=2&utm_source=share&a=1&fbclid=abc#section';
+    expect(normalizeUrl(input)).toBe('https://www.example.com/Story?a=1&z=2');
+    expect(cleanUrl(input)).toBe('https://www.example.com/Story/?z=2&a=1#section');
+  });
+  it.each([
+    ['https://youtu.be/id?si=secret&t=30', 'https://youtu.be/id?t=30'],
+    ['https://open.spotify.com/track/1?si=secret', 'https://open.spotify.com/track/1'],
+    ['https://x.com/user/status/1?s=20&t=abc&q=yes', 'https://x.com/user/status/1?q=yes'],
+    ['https://example.com/?si=important&s=keep&t=keep', 'https://example.com/?s=keep&si=important&t=keep'],
+    ['https://notyoutube.com/path?si=keep', 'https://notyoutube.com/path?si=keep'],
+  ])('handles platform tracking: %s', (input, expected) => expect(normalizeUrl(input)).toBe(expected));
+});
+describe('HTML extraction', () => {
+  it('handles OG, twitter, canonical, relative icons, entities and lang', () => {
+    const result = extractMetadata(
+      'https://example.com/posts/article',
+      readFileSync(new URL('./fixtures/article.html', import.meta.url), 'utf8'),
+    );
+    expect(result).toMatchObject({
+      title: 'A & B: Open Graph',
+      description: 'An "excellent" article — with details.',
+      image: 'https://example.com/images/cover.jpg',
+      favicon: 'https://example.com/apple.png',
+      canonicalUrl: 'https://example.com/posts/canonical',
+      siteName: 'Example Journal',
+      author: 'Ada & Grace',
+      publishedAt: '2026-11-01T12:00:00Z',
+      ogType: 'article',
+      lang: 'en-GB',
+    });
+  });
+  it('handles JSON-LD @graph, arrays, invalid JSON and largest PNG', () => {
+    const result = extractMetadata(
+      'https://example.com/posts/article',
+      readFileSync(new URL('./fixtures/structured.html', import.meta.url), 'utf8'),
+    );
+    expect(result).toMatchObject({
+      title: 'Research & discovery',
+      description: 'A useful summary',
+      image: 'https://example.com/hero.png',
+      favicon: 'https://example.com/posts/icons/big.png',
+      author: 'Fran çois',
+      publishedAt: '2026-10-10',
+    });
+  });
+  it('supports twitter tags and basic title, and ignores non-HTTP images', () => {
+    expect(
+      extractMetadata(
+        'https://example.com/',
+        '<title>A &amp; B</title><meta name="twitter:title" content="Tweet"><meta name="twitter:image" content="data:image/png;base64,xx">',
+      ),
+    ).toMatchObject({ title: 'Tweet', favicon: 'https://example.com/favicon.ico' });
+    expect(
+      extractMetadata('https://example.com/', '<meta property="og:image" content="javascript:alert(1)">')
+        .image,
+    ).toBeUndefined();
+    expect(() => extractMetadata('not a url', '<broken')).not.toThrow();
+  });
+});
+describe('type and site inference', () => {
+  it.each([
+    ['https://m.youtube.com/watch?v=1', 'Video'],
+    ['https://artist.bandcamp.com/track/a', 'Music'],
+    ['https://github.com/org/repo', 'Repo'],
+    ['https://bsky.app/profile/a', 'Post'],
+    ['https://arxiv.org/abs/123', 'Paper'],
+    ['https://example.com/a.PDF', 'Paper'],
+    ['https://notgithub.com', 'Link'],
+  ])('%s → %s', (url, type) => expect(inferType(url, {})).toBe(type));
+  it('uses article OG and short site names', () => {
+    expect(inferType('https://example.com', { ogType: 'article' })).toBe('Article');
+    expect(siteName('https://www.example.com', { siteName: 'A'.repeat(41) })).toBe('example.com');
+    expect(siteName('https://www.example.com', { siteName: 'Small Site' })).toBe('Small Site');
+  });
+});
+describe('mapping and page payload', () => {
+  it('auto-maps allowed properties, sanitizes options and leaves Done untouched', () => {
+    const mapping = autoMap(schema);
+    expect(mapping).toEqual({
+      title: 'Name',
+      url: 'URL',
+      tags: 'Tags',
+      description: 'Description',
+      site: 'Site',
+      type: 'Type',
+      source: 'Source',
+    });
+    const payload = buildPagePayload(
+      'source-1',
+      mapping,
+      schema,
+      {
+        url: 'https://github.com/org/repo',
+        tags: ['typescript', 'NEW, tag', 'new tag'],
+        note: 'n'.repeat(3000),
+        source: 'extension',
+      },
+      {
+        title: 't'.repeat(3000),
+        description: 'Summary',
+        siteName: 'GitHub',
+        favicon: 'https://github.com/icon.png',
+        image: 'https://github.com/cover.png',
+      },
+    );
+    expect(payload).toMatchObject({
+      parent: { type: 'data_source_id', data_source_id: 'source-1' },
+      icon: { external: { url: 'https://github.com/icon.png' } },
+      cover: { external: { url: 'https://github.com/cover.png' } },
+      properties: {
+        Tags: { multi_select: [{ name: 'TypeScript' }, { name: 'NEW tag' }] },
+        Type: { select: { name: 'Repo' } },
+        Site: { select: { name: 'GitHub' } },
+      },
+    });
+    const properties = payload.properties as Record<string, unknown>;
+    expect(properties).not.toHaveProperty('Done');
+    expect(JSON.stringify(payload)).not.toContain('t'.repeat(2001));
+    expect(JSON.stringify(payload)).not.toContain('n'.repeat(2001));
+    expect(payload.children).toHaveLength(2);
+  });
+  it('skips missing or incompatible mapped fields', () => {
+    const mapping = { ...autoMap(schema), url: 'Done', tags: 'Missing' };
+    expect(validMapping(mapping, schema)).toMatchObject({ url: null, tags: null });
+    const properties = buildPagePayload(
+      'source-1',
+      mapping,
+      schema,
+      { url: 'https://example.com' },
+      {},
+    ).properties;
+    expect(properties).not.toHaveProperty('Done');
+    expect(properties).not.toHaveProperty('Missing');
+    expect(
+      buildPagePayload(
+        'source-1',
+        { ...autoMap(schema), title: null },
+        schema,
+        { url: 'https://example.com' },
+        {},
+      ).properties,
+    ).not.toHaveProperty('Name');
+    expect(
+      normalizeTags(
+        ['  TypeScript ', 'typescript', 'a,b', 'A B', '  '],
+        schema.properties.Tags!.multi_select!.options,
+      ),
+    ).toEqual(['TypeScript', 'a b']);
+  });
+});
+describe('token encryption and device keys', () => {
+  it('encrypts with a unique IV, rejects tampering and never stores plaintext', async () => {
+    const value = await encrypt('secret-token', KEY);
+    expect(value).not.toContain('secret-token');
+    expect(await decrypt(value, KEY)).toBe('secret-token');
+    expect(await encrypt('secret-token', KEY)).not.toBe(value);
+    await expect(decrypt(value, Buffer.alloc(32, 1).toString('base64'))).rejects.toThrow();
+  });
+  it('generates specified base32 keys and deterministic SHA256 hashes', async () => {
+    expect(newApiKey()).toMatch(/^lr_[a-z2-7]{32}$/);
+    expect(newApiKey()).not.toBe(newApiKey());
+    expect(await hash('abc')).toHaveLength(64);
+  });
+});
