@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+**/.output
+**/.wxt
+**/.wrangler
+**/node_modules
+**/*.html
+**/fixtures

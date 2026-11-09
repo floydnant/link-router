@@ -19,14 +19,24 @@ export function normalizeTags(values: readonly string[], existing: readonly TagO
   });
 }
 
-export function matchTags(query: string, options: readonly TagOption[], selected: readonly string[]): TagOption[] {
+export function matchTags(
+  query: string,
+  options: readonly TagOption[],
+  selected: readonly string[],
+): TagOption[] {
   const needle = cleanTag(query).toLocaleLowerCase();
   const picked = new Set(selected.map((name) => cleanTag(name).toLocaleLowerCase()));
   const unique = new Set<string>();
-  return options.filter(({ name }) => {
-    const key = cleanTag(name).toLocaleLowerCase();
-    if (picked.has(key) || unique.has(key) || !key.includes(needle)) return false;
-    unique.add(key);
-    return true;
-  }).sort((a, b) => Number(!a.name.toLocaleLowerCase().startsWith(needle)) - Number(!b.name.toLocaleLowerCase().startsWith(needle)));
+  return options
+    .filter(({ name }) => {
+      const key = cleanTag(name).toLocaleLowerCase();
+      if (picked.has(key) || unique.has(key) || !key.includes(needle)) return false;
+      unique.add(key);
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        Number(!a.name.toLocaleLowerCase().startsWith(needle)) -
+        Number(!b.name.toLocaleLowerCase().startsWith(needle)),
+    );
 }

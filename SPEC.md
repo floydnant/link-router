@@ -5,7 +5,7 @@ Notion database, with rich previews (favicon as page icon, og:image as cover, bo
 Replacement for the Save.to extension, built **multi-user from day one** because it may become a product.
 
 Long-term direction (do not build now, but don't block it): every capture is stored in our own DB first
-and then *delivered* to one or more destinations. Notion is the first destination kind; later: other apps
+and then _delivered_ to one or more destinations. Notion is the first destination kind; later: other apps
 (e.g. a music app), AI routing/tagging, and triage features on top of the capture log.
 
 ## Repo layout (pnpm workspace)
@@ -37,8 +37,8 @@ Secrets (`.dev.vars` locally, `.dev.vars.example` committed): `NOTION_CLIENT_SEC
   → callback exchanges code at `POST https://api.notion.com/v1/oauth/token` (HTTP Basic client_id:client_secret,
   JSON `{grant_type:"authorization_code", code, redirect_uri}`). Response: `access_token`, `refresh_token`
   (string|null), `bot_id`, `workspace_id`, `workspace_name`, `workspace_icon`, `owner` (`{type:"user", user:{id,
-  name, avatar_url, person:{email}}}`), `duplicated_template_id`. No `expires_in` documented.
-- Refresh: same endpoint, `{grant_type:"refresh_token", refresh_token}`; returns a new access *and* refresh token
+name, avatar_url, person:{email}}}`), `duplicated_template_id`. No `expires_in` documented.
+- Refresh: same endpoint, `{grant_type:"refresh_token", refresh_token}`; returns a new access _and_ refresh token
   (store both). On a Notion 401, try one refresh, then mark the connection `needs_reauth`.
 - User identity = Notion `owner.user.id`. A user may connect multiple workspaces (one `notion_connections` row per
   user+workspace; reconnecting the same workspace updates the row).
@@ -57,7 +57,7 @@ Secrets (`.dev.vars` locally, `.dev.vars.example` committed): `NOTION_CLIENT_SEC
 - Header `Notion-Version: 2026-03-11` (latest; data-source model introduced in 2025-09-03; `archived` → `in_trash`).
 - List shareable databases: `POST /v1/search` with `{"filter":{"property":"object","value":"data_source"}}`
   (paginate). Each result is a data source: `id`, `title` (rich text array), `parent` (`{type:"database_id",
-  database_id}`), `properties`, `icon`, `url`.
+database_id}`), `properties`, `icon`, `url`.
 - Schema: `GET /v1/data_sources/:id` → `properties` keyed by name, each `{id, name, type, <type>: {...}}`;
   multi_select options at `properties[x].multi_select.options[] {id,name,color}`.
 - Create page: `POST /v1/pages` with `parent: {type:"data_source_id", data_source_id}`, `properties`,
@@ -70,15 +70,15 @@ Secrets (`.dev.vars` locally, `.dev.vars.example` committed): `NOTION_CLIENT_SEC
 A destination = (user, notion connection, data_source_id, database_id, display name, mapping JSON, is_default).
 Mapping fields → Notion property name (or null = skip):
 
-| field       | allowed Notion types        | auto-detect                                              |
-|-------------|-----------------------------|----------------------------------------------------------|
-| title       | title                       | the title property (always exists)                       |
-| url         | url                         | first `url` property (prefer name matching /url|link/i)  |
-| tags        | multi_select                | prefer name /tags?/i, else first multi_select            |
-| description | rich_text                   | name /desc|summary|excerpt/i                              |
-| site        | select, rich_text           | name /site|domain|source site|website/i                   |
-| type        | select                      | name /^type$|kind|category/i                              |
-| source      | select, rich_text           | name /^source$|via|from/i                                 |
+| field       | allowed Notion types | auto-detect                                     |
+| ----------- | -------------------- | ----------------------------------------------- |
+| title       | title                | the title property (always exists)              |
+| url         | url                  | first `url` property (prefer name matching /url | link/i) |
+| tags        | multi_select         | prefer name /tags?/i, else first multi_select   |
+| description | rich_text            | name /desc                                      | summary | excerpt/i   |
+| site        | select, rich_text    | name /site                                      | domain  | source site | website/i |
+| type        | select               | name /^type$                                    | kind    | category/i  |
+| source      | select, rich_text    | name /^source$                                  | via     | from/i      |
 
 Auto-detect on destination creation; editable on the destination settings page (dropdowns limited to properties
 of an allowed type). Never write properties that don't exist or whose type no longer matches (re-validate
@@ -86,6 +86,7 @@ against the schema at write time; cache schema in D1 for ≤10 min and refresh o
 Checkbox/status/date props (e.g. user's `Done`) are left untouched.
 
 Page content on create:
+
 - `icon`: favicon (external) if present, else none.
 - `cover`: og:image (external) if present and an http(s) URL.
 - children: `bookmark` block with the URL; if a note was given, a `quote` (or `callout` with 📝) block with the
@@ -97,6 +98,7 @@ Page content on create:
 ### Metadata extraction
 
 `extractMetadata(url, html)` pure function + `fetchMetadata(url)` wrapper:
+
 - Fetch with a realistic browser User-Agent, `Accept: text/html`, follow redirects, 8 s timeout, read at most
   ~1.5 MB, only parse `text/html` responses. Final URL after redirects is used to resolve relative URLs.
 - Extract: `<title>`, `og:*`, `twitter:*`, `article:published_time`, `article:author`, `meta[name=description]`,
@@ -146,6 +148,7 @@ captures(id PK, user_id, url, normalized_url, title, note, tags_json, source, me
 deliveries(id PK, capture_id, destination_id, status, external_id, external_url, duplicate_of,
            error, attempts, created_at, updated_at)
 ```
+
 IDs: prefixed random ids (`usr_`, `ses_`, `con_`, `dst_`, `key_`, `cap_`, `dlv_`) — ULID-ish (time-sortable) is
 nice for captures. Index captures(user_id, normalized_url) and deliveries(capture_id).
 
@@ -156,6 +159,7 @@ error, API returns 502 with `ApiErrorBody` and the capture id. (Retry endpoint/c
 ### HTTP routes
 
 Web (Hono JSX, session cookie):
+
 - `GET /` landing (what it is + "Connect Notion"); logged in → redirect `/app`.
 - `GET /auth/notion`, `GET /auth/notion/callback`, `POST /auth/logout`, `GET /auth/dev` (dev only).
 - `GET /app` dashboard: connections (+ reconnect if needs_reauth), destinations (default marker), API keys,
@@ -169,6 +173,7 @@ Web (Hono JSX, session cookie):
   captured URLs+metadata; no selling; delete on request). Contact via GitHub. Required for Notion public integration.
 
 API (`/api/v1`, Bearer API key, JSON, CORS enabled for `*` with Authorization header — keys are bearer, no cookies):
+
 - `GET /api/v1/me` → `MeResponse`
 - `GET /api/v1/tags?destinationId=` → `TagsResponse`; `?format=text` → newline-separated names (for Shortcuts)
 - `POST /api/v1/captures` → `CaptureResponse` (201 created / 200 duplicate). Accept JSON body. Also accept
@@ -209,9 +214,10 @@ builds are possible later). Name "link-router".
 ## Apple Shortcuts (docs/shortcuts.md)
 
 Two shortcuts, documented step by step (Shortcuts action names as they appear in iOS 26/macOS 26):
+
 1. **Save to link-router** — Share Sheet input (URLs, Safari web pages, text) → POST JSON `{url, source:"ios"}` to
    `/api/v1/captures` with Bearer key → show notification "Saved: <title>" or "Already saved".
 2. **Save with tags** — GET `/api/v1/tags?format=text` → Split Text by New Lines → Choose from List (Select Multiple)
    → Ask for Input (note, optional) → POST with tags + note.
-Use an "Import Question"-friendly design: server URL and API key in a Text action at the top.
-Also document `source` detection (ios vs macos via "Get Device Details").
+   Use an "Import Question"-friendly design: server URL and API key in a Text action at the top.
+   Also document `source` detection (ios vs macos via "Get Device Details").

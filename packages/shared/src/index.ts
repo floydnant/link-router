@@ -6,10 +6,10 @@
  * `Authorization: Bearer <api key>`.
  */
 
-export const API_VERSION = "v1";
+export const API_VERSION = 'v1';
 
 /** Where a capture came from. Free-form on the wire, but clients should use these. */
-export type CaptureSource = "extension" | "ios" | "macos" | "shortcut" | "api" | (string & {});
+export type CaptureSource = 'extension' | 'ios' | 'macos' | 'shortcut' | 'api' | (string & {});
 
 /**
  * Metadata a client already extracted (e.g. the extension reads it from the live DOM,
@@ -55,7 +55,7 @@ export interface CaptureRequest {
   allowDuplicate?: boolean;
 }
 
-export type CaptureStatus = "pending" | "delivered" | "failed";
+export type CaptureStatus = 'pending' | 'delivered' | 'failed';
 
 export interface CaptureResponse {
   id: string;
@@ -72,7 +72,7 @@ export interface CaptureResponse {
 export interface DestinationSummary {
   id: string;
   name: string;
-  kind: "notion";
+  kind: 'notion';
   isDefault: boolean;
 }
 
@@ -93,10 +93,10 @@ export interface ApiErrorBody {
 }
 
 export type ApiErrorCode =
-  | "unauthorized"
-  | "bad_request"
-  | "not_found"
-  | "no_destination"
-  | "destination_unavailable"
-  | "upstream_error"
-  | "internal";
+  | 'unauthorized'
+  | 'bad_request'
+  | 'not_found'
+  | 'no_destination'
+  | 'destination_unavailable'
+  | 'upstream_error'
+  | 'internal';

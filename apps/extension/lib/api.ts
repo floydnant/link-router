@@ -1,4 +1,10 @@
-import type { ApiErrorBody, CaptureRequest, CaptureResponse, MeResponse, TagsResponse } from '@link-router/shared';
+import type {
+  ApiErrorBody,
+  CaptureRequest,
+  CaptureResponse,
+  MeResponse,
+  TagsResponse,
+} from '@link-router/shared';
 import type { Settings } from './settings';
 
 export function normalizeServerUrl(value: string): string {
@@ -10,7 +16,11 @@ export function normalizeServerUrl(value: string): string {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: ApiErrorBody['error']['code']) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: ApiErrorBody['error']['code'],
+  ) {
     super(message);
     this.name = 'ApiError';
   }
@@ -35,19 +45,28 @@ export function api(config: Pick<Settings, 'serverUrl' | 'apiKey'>) {
       const data: unknown = await response.json().catch(() => undefined);
       if (!response.ok) {
         const error = (data as ApiErrorBody | undefined)?.error;
-        throw new ApiError(error?.message ?? `Server returned ${response.status}. Check your server URL and try again.`, response.status, error?.code);
+        throw new ApiError(
+          error?.message ?? `Server returned ${response.status}. Check your server URL and try again.`,
+          response.status,
+          error?.code,
+        );
       }
       if (!data || typeof data !== 'object') throw new Error('The server returned an invalid JSON response.');
       return data as T;
     } catch (error) {
-      if (controller.signal.aborted) throw new Error('The server took too long to respond. Please try again.');
-      if (error instanceof TypeError) throw new Error('Could not reach the server. Check the URL and your connection.');
+      if (controller.signal.aborted)
+        throw new Error('The server took too long to respond. Please try again.');
+      if (error instanceof TypeError)
+        throw new Error('Could not reach the server. Check the URL and your connection.');
       throw error;
-    } finally { clearTimeout(timeout); }
+    } finally {
+      clearTimeout(timeout);
+    }
   }
   return {
     me: () => request<MeResponse>('/me'),
-    tags: (destinationId: string) => request<TagsResponse>(`/tags?destinationId=${encodeURIComponent(destinationId)}`),
+    tags: (destinationId: string) =>
+      request<TagsResponse>(`/tags?destinationId=${encodeURIComponent(destinationId)}`),
     capture: (body: CaptureRequest) => request<CaptureResponse>('/captures', body),
   };
 }

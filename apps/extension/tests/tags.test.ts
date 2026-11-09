@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { cleanTag, matchTags, normalizeTags } from '../lib/tags';
-const options = [{ name: 'TypeScript', color: 'blue' }, { name: 'Design systems', color: 'purple' }, { name: 'Web Design' }, { name: 'Reading' }];
+const options = [
+  { name: 'TypeScript', color: 'blue' },
+  { name: 'Design systems', color: 'purple' },
+  { name: 'Web Design' },
+  { name: 'Reading' },
+];
 
 describe('Notion tag names', () => {
   it('trims and strips commas without joining words', () => {
@@ -8,7 +13,10 @@ describe('Notion tag names', () => {
     expect(cleanTag(' , , ')).toBe('');
   });
   it('dedupes case-insensitively and prefers the existing option casing', () => {
-    expect(normalizeTags(['typescript', ' TypeScript ', 'NEW tag', 'new TAG', '', ','], options)).toEqual(['TypeScript', 'NEW tag']);
+    expect(normalizeTags(['typescript', ' TypeScript ', 'NEW tag', 'new TAG', '', ','], options)).toEqual([
+      'TypeScript',
+      'NEW tag',
+    ]);
   });
   it('normalizes commas before deduping and does not mutate inputs', () => {
     const input = ['a,b', 'a b'];

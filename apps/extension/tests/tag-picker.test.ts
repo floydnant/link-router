@@ -11,8 +11,16 @@ let pending: ReturnType<typeof vi.fn>;
 function Harness() {
   const [value, setValue] = useState<string[]>([]);
   return createElement(TagPicker, {
-    options: [{ name: 'Reading', color: 'blue' }, { name: 'Design', color: 'purple' }], value,
-    onChange: (next: string[]) => { changed(next); setValue(next); }, onPendingChange: pending,
+    options: [
+      { name: 'Reading', color: 'blue' },
+      { name: 'Design', color: 'purple' },
+    ],
+    value,
+    onChange: (next: string[]) => {
+      changed(next);
+      setValue(next);
+    },
+    onPendingChange: pending,
   });
 }
 const input = () => container.querySelector('input')!;
@@ -23,21 +31,34 @@ function type(value: string) {
   });
 }
 function key(value: string, modifiers = {}) {
-  act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true, ...modifiers })); });
+  act(() => {
+    input().dispatchEvent(
+      new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true, ...modifiers }),
+    );
+  });
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  changed = vi.fn(); pending = vi.fn();
-  container = document.createElement('div'); document.body.append(container);
+  changed = vi.fn();
+  pending = vi.fn();
+  container = document.createElement('div');
+  document.body.append(container);
   root = createRoot(container);
-  act(() => { root.render(createElement(Harness)); });
+  act(() => {
+    root.render(createElement(Harness));
+  });
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
 
 describe('tag picker keyboard interaction', () => {
   it('navigates suggestions, selects existing casing, and shows the Notion color', () => {
     act(() => input().focus());
-    key('ArrowDown'); key('Enter');
+    key('ArrowDown');
+    key('Enter');
     expect(changed).toHaveBeenLastCalledWith(['Design']);
     expect(container.querySelector('.tag-field .chip')?.getAttribute('data-color')).toBe('purple');
     expect(input().value).toBe('');
@@ -51,8 +72,10 @@ describe('tag picker keyboard interaction', () => {
     expect(changed).toHaveBeenLastCalledWith([]);
   });
   it('treats an empty comma as a no-op and commits a non-empty comma', () => {
-    key(','); expect(changed).not.toHaveBeenCalled();
-    type('reading'); key(',');
+    key(',');
+    expect(changed).not.toHaveBeenCalled();
+    type('reading');
+    key(',');
     expect(changed).toHaveBeenLastCalledWith(['Reading']);
   });
   it('accepts pasted comma-separated tags and reports pending text for keyboard saves', () => {
@@ -64,7 +87,9 @@ describe('tag picker keyboard interaction', () => {
     expect(input().value).toBe(' draft');
   });
   it('commits pending text on blur and closes with Escape', () => {
-    act(() => input().focus()); type('Something'); key('Escape');
+    act(() => input().focus());
+    type('Something');
+    key('Escape');
     expect(input().getAttribute('aria-expanded')).toBe('false');
     act(() => input().blur());
     expect(changed).toHaveBeenLastCalledWith(['Something']);
