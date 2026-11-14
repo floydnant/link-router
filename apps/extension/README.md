@@ -32,7 +32,7 @@ server, credential, and destination.
 Open the popup from the toolbar or **Alt+Shift+S** (change it at
 `chrome://extensions/shortcuts` if the browser/OS reserves it). Edit the title,
 choose or create tags, optionally add a note, and save. **Cmd/Ctrl+Enter** saves
-from any field; Enter in the title also saves. Arrow keys and Enter choose tags;
+from any field. **Cmd/Ctrl+Shift+Enter** saves and closes the captured tab only after a successful save (including an existing duplicate). It leaves the tab open on failure or if it has navigated away. For a context-menu link to another page, the parent tab is kept open; Enter in the title also saves. Arrow keys and Enter choose tags;
 comma commits a tag and Backspace on an empty tag input removes the last chip.
 Pending tag text is included when saving. The popup closes about 1.5 seconds after
 a successful save, unless the pointer is on **Open in Notion**.

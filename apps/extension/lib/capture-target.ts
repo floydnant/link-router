@@ -33,12 +33,14 @@ export async function loadCaptureTarget(
     return parsed.href;
   };
   let page: PageSnapshot = {};
+  const sourceTabId =
+    tab?.id !== undefined && tab.url && documentUrl(tab.url) === documentUrl(url) ? tab.id : undefined;
   // Never send the parent page's HTML for a link to another document.
-  if (tab?.id !== undefined && tab.url && documentUrl(tab.url) === documentUrl(url)) {
+  if (sourceTabId !== undefined) {
     try {
-      page = await deps.snapshot(tab.id);
+      page = await deps.snapshot(sourceTabId);
     } catch {
-      page = { title: tab.title };
+      page = { title: tab?.title };
     }
   }
   let metadata: ClientMetadata = {};
@@ -53,6 +55,7 @@ export async function loadCaptureTarget(
       'No preview available. Open the link in a tab and use the extension there to read the loaded page.';
   return {
     url,
+    sourceTabId,
     title: metadata.title ?? page.title ?? target.hostname + target.pathname,
     html: page.html,
     metadata,

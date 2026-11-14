@@ -32,6 +32,8 @@ export function Popup() {
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<CaptureResponse>();
   const [hovered, setHovered] = useState(false);
+  const [closeWarning, setCloseWarning] = useState('');
+  const [sourceTabId, setSourceTabId] = useState<number>();
   const [attempt, setAttempt] = useState(0);
   const inFlight = useRef(false);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -74,6 +76,7 @@ export function Popup() {
             account.destinations[0]?.id ??
             '',
         );
+        setSourceTabId(tabData.sourceTabId);
         setUrl(tabData.url);
         setTitle(tabData.title);
         setMetadata(tabData.metadata);
@@ -119,20 +122,18 @@ export function Popup() {
   useEffect(() => {
     if (!loading) titleRef.current?.focus();
   }, [loading]);
-  // Auto-close after saving, unless the pointer is on "Open in Notion" (the pointer is
-  // usually still over the popup right after clicking Save, so hovering the popup itself
-  // can't be the signal).
   useEffect(() => {
-    if (!result || hovered) return;
+    if (!result || hovered || closeWarning) return;
     const timer = setTimeout(() => window.close(), 1_500);
     return () => clearTimeout(timer);
-  }, [result, hovered]);
+  }, [result, hovered, closeWarning]);
 
-  async function save() {
+  async function save(closeTab = false) {
     if (!config || !url || !destination || inFlight.current || result || loading) return;
     inFlight.current = true;
     setSaving(true);
     setError('');
+    setCloseWarning('');
     try {
       const response = await api(config).capture({
         url,
@@ -146,6 +147,24 @@ export function Popup() {
       });
       if (response.status === 'failed')
         throw new Error(response.error ?? 'The destination could not save this link.');
+      if (closeTab && sourceTabId !== undefined) {
+        try {
+          // Use the original tab, never whichever tab is active after the request.
+          const tab = await browser.tabs.get(sourceTabId);
+          const sameDocument = (value: string) => {
+            const parsed = new URL(value);
+            parsed.hash = '';
+            return parsed.href;
+          };
+          if (!tab.url || tab.pendingUrl || sameDocument(tab.url) !== sameDocument(url)) {
+            setCloseWarning('Link saved. The tab changed, so it was left open.');
+          } else {
+            await browser.tabs.remove(sourceTabId);
+          }
+        } catch {
+          setCloseWarning('Link saved, but the tab could not be closed.');
+        }
+      }
       setResult(response);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -168,9 +187,14 @@ export function Popup() {
     <main
       className="popup p-5"
       onKeyDown={(event) => {
-        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        if (
+          !event.nativeEvent.isComposing &&
+          !event.altKey &&
+          (event.metaKey || event.ctrlKey) &&
+          event.key === 'Enter'
+        ) {
           event.preventDefault();
-          void save();
+          void save(event.shiftKey);
         }
       }}
     >
@@ -210,10 +234,20 @@ export function Popup() {
               rel="noreferrer"
               onMouseEnter={() => setHovered(true)}
               onMouseLeave={() => setHovered(false)}
+              onFocus={() => setHovered(true)}
+              onBlur={() => setHovered(false)}
             >
               Open in Notion ↗
             </a>
           )}
+          {closeWarning && (
+            <p role="alert" className="muted text-sm mt-2">
+              {closeWarning}
+            </p>
+          )}
+          <button className="secondary w-full mt-2" onClick={() => window.close()}>
+            Done
+          </button>
         </section>
       ) : !url || !destinations.length ? (
         <section className="empty-state">
@@ -309,6 +343,7 @@ export function Popup() {
               className="text-button"
               aria-expanded={noteOpen}
               aria-controls="note"
+              disabled={saving}
               onClick={() => setNoteOpen(!noteOpen)}
             >
               {noteOpen ? '− Note' : '+ Add note'}
@@ -358,6 +393,11 @@ export function Popup() {
             <span>{saving ? 'Saving…' : error ? 'Retry save' : 'Save link'}</span>
             <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ↵</kbd>
           </button>
+          {sourceTabId !== undefined && (
+            <p className="hint text-center">
+              <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ⇧ ↵</kbd> Save and close tab
+            </p>
+          )}
         </form>
       )}
     </main>

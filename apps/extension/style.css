@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import '../../packages/shared/src/theme.css';
 
 :root {
   color-scheme: light dark;
@@ -104,15 +105,25 @@ kbd {
   font-size: 11px;
   opacity: 0.7;
 }
+/* Chromium sizes action popups from the document's intrinsic width. Keep the
+   root explicit: a viewport-relative max-width creates a shrink-to-fit cycle. */
+.popup-document {
+  width: 390px;
+  min-width: 390px;
+}
+.popup-document body,
+.popup-document #root {
+  width: 100%;
+}
 .popup {
-  width: 370px;
-  max-width: 380px;
+  width: 390px;
   min-height: 260px;
 }
 .options {
   max-width: 640px;
 }
 .brand {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -121,6 +132,7 @@ kbd {
   font-size: 16px;
 }
 .brand-icon {
+  flex-shrink: 0;
   width: 25px;
   height: 25px;
   border-radius: 7px;
@@ -132,6 +144,7 @@ kbd {
   font-weight: 500;
 }
 .icon-button {
+  flex-shrink: 0;
   border: 0;
   width: 30px;
   height: 30px;
@@ -437,4 +450,99 @@ kbd {
   * {
     transition: none !important;
   }
+}
+
+/* Shared Release Maestro appearance. */
+:root {
+  color-scheme: dark;
+  font-family: var(--foundation-typography-family-sans);
+  color: var(--color-content-primary);
+  background: var(--color-background-canvas);
+  --background: var(--color-background-canvas);
+  --surface: var(--color-background-surface);
+  --border: var(--color-border-subtle);
+  --muted: var(--color-content-secondary);
+  --accent: var(--color-action-primary);
+  --soft: var(--color-background-elevated);
+}
+input,
+select,
+textarea,
+.tag-field {
+  border-radius: 6px;
+  background: var(--background);
+}
+input:focus,
+select:focus,
+textarea:focus,
+.tag-field:focus-within {
+  border-color: var(--color-border-focus);
+  box-shadow: var(--foundation-shadow-focus);
+}
+button:focus-visible,
+a:focus-visible {
+  outline-color: var(--color-border-focus);
+}
+.popup {
+  width: 390px;
+  padding: 24px;
+}
+.popup > header {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 20px;
+}
+.brand {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.brand-icon {
+  border-radius: 6px;
+  background: var(--accent);
+}
+.primary,
+.secondary {
+  border-radius: 6px;
+  min-height: 36px;
+}
+.primary:hover {
+  background: var(--color-action-primary-hover);
+  filter: none;
+}
+.card {
+  border-radius: 8px;
+  box-shadow: var(--foundation-shadow-sm);
+}
+.options {
+  max-width: 720px;
+}
+.options > header {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 24px;
+}
+.connection {
+  border: 1px solid var(--color-status-success-border);
+  background: var(--color-status-success-background);
+  border-radius: 6px;
+}
+.success-mark {
+  background: var(--color-status-success-background);
+  color: var(--color-status-success-content);
+}
+.chip {
+  color: var(--color-content-primary);
+  background: var(--soft);
+}
+.notice {
+  color: var(--color-status-success-content);
+  background: var(--color-status-success-background);
+}
+.error {
+  color: var(--color-status-danger-content);
+  background: var(--color-status-danger-background);
+  border-color: var(--color-status-danger-border);
+}
+kbd {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 5px;
 }

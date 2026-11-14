@@ -26,17 +26,44 @@ web.get('/', async (c) => {
   if (await sessionUser(c)) return c.redirect('/app');
   return c.html(
     <Layout githubUrl={c.env.GITHUB_URL} title="Save a link. Keep the context.">
-      <section>
+      <section class="hero">
+        <span class="badge">Browser → Notion</span>
+        <h2>Your next great find belongs here.</h2>
         <p>Send links from your browser or Apple Shortcuts to Notion, with titles, images, tags and notes.</p>
-        <a class="button" href="/auth/notion">
-          Connect Notion
-        </a>
+        {c.env.NOTION_CLIENT_ID && c.env.NOTION_CLIENT_SECRET ? (
+          <a class="button" href="/auth/notion">
+            Connect Notion ↗
+          </a>
+        ) : (
+          <p class="badge">Private preview · Public signup is not available yet.</p>
+        )}
         {c.env.ALLOW_DEV_LOGIN === 'true' && c.env.DEV_NOTION_TOKEN && (
           <p>
             <a href="/auth/dev">Developer sign in</a>
           </p>
         )}
       </section>
+      <div class="feature-grid">
+        <section>
+          <span class="eyebrow">01 / Capture</span>
+          <h2>Keep the whole picture.</h2>
+          <p class="muted">
+            Save a page with its title, image and description from your browser or share sheet.
+          </p>
+        </section>
+        <section>
+          <span class="eyebrow">02 / Organize</span>
+          <h2>Make it yours.</h2>
+          <p class="muted">
+            Add tags, leave a thought and choose the right Notion destination before saving.
+          </p>
+        </section>
+        <section>
+          <span class="eyebrow">03 / Revisit</span>
+          <h2>Find it in Notion.</h2>
+          <p class="muted">Your links arrive in your own workspace, ready for whatever comes next.</p>
+        </section>
+      </div>
     </Layout>,
   );
 });
@@ -546,7 +573,11 @@ web.get('/app/captures', async (c) => {
                     <br />
                     <small>{row.created_at}</small>
                   </td>
-                  <td>{row.status}</td>
+                  <td>
+                    <span class="badge" data-status={row.status}>
+                      {row.status}
+                    </span>
+                  </td>
                   <td>
                     {row.external_url ? (
                       <a href={row.external_url}>{row.destination_name ?? 'Open in Notion'}</a>

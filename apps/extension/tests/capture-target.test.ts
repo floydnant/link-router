@@ -14,6 +14,7 @@ describe('full HTML capture and preview', () => {
     expect(deps.preview).toHaveBeenCalledWith('https://www.amazon.de/dp/1', html);
     expect(result).toMatchObject({
       title: 'Product',
+      sourceTabId: 7,
       html,
       metadata: { image: 'https://images.example/product.jpg' },
     });
@@ -26,6 +27,7 @@ describe('full HTML capture and preview', () => {
     };
     const result = await loadCaptureTarget('?url=https%3A%2F%2Ftarget.example&tabId=7', deps);
     expect(result.title).toBe('Target');
+    expect(result.sourceTabId).toBeUndefined();
     expect(result.html).toBeUndefined();
     expect(deps.snapshot).not.toHaveBeenCalled();
     expect(deps.preview).toHaveBeenCalledWith('https://target.example', undefined);
