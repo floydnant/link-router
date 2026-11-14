@@ -1,76 +1,56 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { api, errorMessage } from '../lib/api';
-import { isConfigured, settings } from '../lib/settings';
-import { extractMetadata } from '../lib/metadata';
-import type { ClientMetadata } from '@link-router/shared';
+import { errorMessage } from '../lib/api';
 
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     void browser.contextMenus.removeAll().then(() => {
-      browser.contextMenus.create({ id: 'save-link', title: 'Save link to link-router', contexts: ['link'] });
-      browser.contextMenus.create({ id: 'save-page', title: 'Save page to link-router', contexts: ['page'] });
+      browser.contextMenus.create({
+        id: 'save-link',
+        title: 'Save link to link-router…',
+        contexts: ['link'],
+      });
+      browser.contextMenus.create({
+        id: 'save-page',
+        title: 'Save page to link-router…',
+        contexts: ['page'],
+      });
     });
   });
-
-  const badgeTimers = new Map<number, ReturnType<typeof setTimeout>>();
-  async function feedback(tabId: number | undefined, ok: boolean) {
-    if (tabId === undefined) return;
-    clearTimeout(badgeTimers.get(tabId));
-    await browser.action.setBadgeBackgroundColor({ tabId, color: ok ? '#167d57' : '#c53636' });
-    await browser.action.setBadgeText({ tabId, text: ok ? '✓' : '!' });
-    badgeTimers.set(
-      tabId,
-      setTimeout(() => {
-        badgeTimers.delete(tabId);
-        void browser.action.setBadgeText({ tabId, text: '' }).catch(() => {});
-      }, 2_000),
-    );
-  }
 
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (info.menuItemId !== 'save-link' && info.menuItemId !== 'save-page') return;
     void (async () => {
       try {
-        const config = await settings.getValue();
-        if (!isConfigured(config))
-          throw new Error('Open link-router options to set your server URL and API key.');
-        const isLink = info.menuItemId === 'save-link';
-        const url = isLink ? info.linkUrl : (info.pageUrl ?? tab?.url);
-        if (!url) throw new Error('This page does not have a URL to save.');
-        // Quick saves never send a user `title` (it overrides everything server-side).
-        // Links: the server fetches the target page. Pages: send the live-DOM metadata,
-        // falling back to the tab title on restricted pages where injection fails.
-        let metadata: ClientMetadata | undefined;
-        if (!isLink && tab?.id !== undefined) {
-          try {
-            const results = await browser.scripting.executeScript({
-              target: { tabId: tab.id },
-              func: extractMetadata,
-            });
-            metadata = results[0]?.result;
-          } catch {
-            /* Restricted page. */
-          }
-          if (!metadata?.title && tab.title) metadata = { ...metadata, title: tab.title };
+        const url = info.menuItemId === 'save-link' ? info.linkUrl : (info.pageUrl ?? tab?.url);
+        if (!url || !/^https?:$/.test(new URL(url).protocol))
+          throw new Error('Choose a web page or link to save.');
+        const query = new URLSearchParams({ url });
+        if (tab?.id !== undefined) query.set('tabId', String(tab.id));
+        const popup = `popup.html?${query}`;
+        try {
+          if (tab?.id === undefined) throw new Error('No source tab');
+          await browser.action.setPopup({ tabId: tab.id, popup });
+          await browser.action.openPopup({ windowId: tab.windowId });
+        } catch {
+          // Older Chromium builds cannot open the toolbar popup programmatically.
+          // Show the exact same form in a small window instead of saving silently.
+          await browser.windows.create({
+            url: `${browser.runtime.getURL('/popup.html')}?${query}`,
+            type: 'popup',
+            width: 420,
+            height: 700,
+          });
+        } finally {
+          if (tab?.id !== undefined)
+            await browser.action.setPopup({ tabId: tab.id, popup: 'popup.html' }).catch(() => {});
         }
-        const response = await api(config).capture({
-          url,
-          source: 'extension',
-          metadata,
-          destinationId: config.defaultDestinationId || undefined,
-        });
-        if (response.status === 'failed')
-          throw new Error(response.error ?? 'The destination could not save this link.');
-        // The tab may close while the request is in flight; the save still succeeded.
-        await feedback(tab?.id, true).catch(() => {});
       } catch (error) {
-        await feedback(tab?.id, false).catch(() => {});
         await browser.notifications
           .create({
             type: 'basic',
             iconUrl: browser.runtime.getURL('/notification.png'),
-            title: 'link-router — could not save',
+            title: 'link-router — could not open',
             message: errorMessage(error),
           })
           .catch(() => {});

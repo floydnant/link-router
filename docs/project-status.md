@@ -1,0 +1,99 @@
+# POC status and handoff
+
+Updated 2026-11-14. **The user has accepted the POC as working.** No additional
+implementation is required to finish this milestone. The ideas below are deferred
+work, not an active plan. Start a fresh thread by reading this file and `AGENTS.md`.
+
+## Current product
+
+Capture links into Notion with a Chromium extension or Apple Shortcuts. The popup
+shows available preview metadata and lets the user edit the title, select/create
+tags, choose a destination and add a note. Right-click opens the same review flow;
+it does not save silently. Shortcuts offer URL-only, tags/note, and device-preview
+variants.
+
+Full HTML extraction uses Metascraper centrally on the server, including Amazon
+product rules. The extension snapshots a loaded page's DOM; the device-preview
+Shortcut fetches complete HTML with Get Contents of URL. The Shortcut does no
+matching or trimming. HTML is parsed without script execution and is never stored.
+Limits: 2 MiB UTF-8 HTML, 16 MiB encoded request body. The Worker uses nodejs_compat.
+
+Notion content is: favicon page icon, optional first image block, linked title,
+description and optional note quote. No page banner or empty bookmark block.
+Unrelated destination properties, including Done, remain untouched.
+
+## Live demo and local state
+
+- Worker: https://link-router.link-router-server.workers.dev
+- Cloudflare D1: `link-router`, binding `DB`; configuration is in `apps/server/wrangler.jsonc`.
+- An operator-provisioned internal Notion integration connects the private demo to
+  **My Links**. Accounts/connections/destinations/device keys exist in remote D1.
+- `ALLOW_DEV_LOGIN=false` in production. The demo connection was seeded with an
+  encrypted token; the local development login route was not exposed publicly.
+- Public Notion OAuth code exists, but client credentials are unconfigured. The
+  landing page's Connect Notion button is not a working public signup path.
+- Support/contact links currently use https://github.com/floydnant.
+- This checkout has no Git remote. The accepted POC is checkpointed in Git with
+  its code, client artifacts and handoff docs. Inspect `git status` for subsequent
+  changes and verify deployment state before changing the live service.
+
+Ignored local files include `.secrets/production.json` (encryption-key backup),
+demo/extension/Shortcut device keys, and `.secrets/demo.html` (a private capture
+form with a device key). `apps/server/.dev.vars` holds the internal Notion token
+and local encryption configuration. Do not expose or commit these files. They
+will not appear automatically on another checkout or machine.
+
+## Evidence and verification boundary
+
+- The user tested real saves through the extension and Shortcuts, including
+  successful image previews, and accepted the overall POC as working.
+- The last refactor passed 70 server tests, 27 extension tests, two Python generator
+  checks, workspace typechecking, and the Chromium production build.
+- The deployed API was tested with complete HTML from the reported Amazon product
+  and Bandcamp album. Both returned correct titles and image URLs through Metascraper.
+- Earlier live checks verified an actual Notion delivery, duplicate detection,
+  top-image/paragraph block order, no page cover, and authenticated API behavior.
+- Signed installers are in `apps/shortcuts`. The latest full-HTML build was signed
+  successfully on `floydcode`; signing and unit checks are not proof that this exact
+  generated revision was run on every device. Do not overstate that boundary.
+
+## Important limitations and troubleshooting
+
+- A link context-menu action cannot read an unopened target's DOM or browser
+  session. It sends the target URL for server fetching; it must never send the
+  parent document's HTML. Open the target and invoke the extension there when needed.
+- Only the extension can benefit from a page's existing browser login. Login state
+  outside the browser is explicitly not a product requirement. The user does not
+  use Safari; Safari-specific extraction was ruled out for the current approach.
+- Bandcamp and other sites can return bot challenges to server/device requests.
+  Challenge titles are discarded. Sending full HTML fixes missing extraction rules,
+  not an upstream response that contains no content.
+- Dedupe reuses a live Notion page in the same destination without updating it.
+  Old image-less entries do not gain an image when saved again. Test extraction
+  with `/api/v1/preview`, or remove only the intended test page before a delivery test.
+- If metadata contains an image but the resulting page does not, inspect delivery
+  attempts: the Notion validation retry refreshes schema and removes external
+  icon/image values so the capture can still succeed.
+- A failed device-side Get Contents of URL can stop the preview Shortcut before
+  capture. The URL-only Shortcut is available as a simpler fallback.
+- The local Mac kills `/usr/bin/shortcuts` even for `--help`. Signing works on
+  `floydcode@floydcode.local`; there is no developer-certificate prerequisite for
+  `--mode anyone`. Temporary remote build paths are not durable project state.
+- Rebuild/reload the unpacked extension after code changes. Re-import updated
+  Shortcuts and replace/remove the old copy if import does not update it.
+
+Use [server setup](server-setup.md), [extension setup](../apps/extension/README.md)
+and [Shortcut setup](shortcuts.md) for commands. `/preview` is a non-saving endpoint;
+`/captures` writes real D1 records and Notion pages. Unit tests do not need live keys.
+
+## Deferred product decisions
+
+Capture first is settled. Future threads may explore triage/status workflow,
+AI tagging or summaries, routing to other databases/apps (including a music app),
+automatic delivery retries, bulk capture, a native share app, other browsers,
+a custom domain/brand, account deletion and a public launch.
+
+Multi-user data separation and per-device keys already exist; public OAuth setup,
+onboarding and broader production-readiness work remain separate from this POC.
+No paid metadata provider has been configured. Do not introduce one merely to
+replace content that an existing client can already send.

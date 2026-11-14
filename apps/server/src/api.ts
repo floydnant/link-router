@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
+import { MAX_API_BODY_BYTES } from '@link-router/shared';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import type { MeResponse, TagsResponse } from '@link-router/shared';
 import type { AppEnv, Destination } from './types';
 import { apiUser } from './auth';
 import { AppError, errorBody } from './errors';
-import { captureSchema } from './validation';
+import { captureSchema, previewSchema } from './validation';
+import { resolveMetadata } from './metadata/fetch';
 import { capture } from './capture';
 import { destinationFor, connectionFor, schemaFor } from './store';
 import { clientFor } from './notion';
@@ -24,7 +26,7 @@ api.use(
 api.use(
   '*',
   bodyLimit({
-    maxSize: 128000,
+    maxSize: MAX_API_BODY_BYTES,
     onError: (c) => c.json(errorBody('bad_request', 'Request body is too large.'), 413),
   }),
 );
@@ -44,6 +46,14 @@ api.get('/me', async (c) => {
     destinations: results.map((d) => ({ id: d.id, name: d.name, kind: d.kind, isDefault: !!d.is_default })),
   };
   return c.json(response);
+});
+// A preview never creates a capture or writes to Notion.
+api.post('/preview', async (c) => {
+  const input = await c.req.json().catch(() => null);
+  const validated = previewSchema.safeParse(input);
+  if (!validated.success)
+    throw new AppError(400, 'bad_request', 'Provide a valid HTTP(S) URL and optional HTML of at most 2 MiB.');
+  return c.json(await resolveMetadata(validated.data));
 });
 api.get('/tags', async (c) => {
   const destination = await destinationFor(c.env, c.get('user').id, c.req.query('destinationId'));

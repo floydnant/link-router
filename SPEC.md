@@ -1,7 +1,10 @@
 # link-router — v1 spec
 
+The capture POC is accepted as working. See `docs/project-status.md` for the current
+implementation and verification boundary; this document remains the design reference.
+
 Capture links from anywhere (Chromium extension, iOS/macOS share sheet via Apple Shortcuts) into a
-Notion database, with rich previews (favicon as page icon, og:image as cover, bookmark block).
+Notion database, with rich previews (favicon as page icon, top image block, linked title and description).
 Replacement for the Save.to extension, built **multi-user from day one** because it may become a product.
 
 Long-term direction (do not build now, but don't block it): every capture is stored in our own DB first
@@ -14,6 +17,8 @@ and then _delivered_ to one or more destinations. Notion is the first destinatio
 packages/shared    API contract types (CaptureRequest, CaptureResponse, …) — source of truth
 apps/server        Cloudflare Worker: Hono + D1, TypeScript
 apps/extension     Chromium MV3 extension: WXT + React + Tailwind v4
+apps/shortcuts     Generated Apple workflow sources and signed installers
+scripts/           Shortcut generator and regression checks
 docs/              setup + Apple Shortcuts guide
 ```
 
@@ -21,8 +26,8 @@ docs/              setup + Apple Shortcuts guide
 
 Stack: Cloudflare Workers, Hono, D1 (raw SQL + `wrangler d1 migrations`), Hono JSX for server-rendered
 pages (no SPA, no client build step; minimal inline CSS, small and tidy). Vitest for unit tests of pure
-modules. `htmlparser2` (or similar pure-JS parser) for HTML metadata — keep parsing code runtime-agnostic so
-it's testable in Node.
+modules. Metascraper with platform and generic rules extracts metadata from complete HTML.
+Enable nodejs_compat in the Worker and keep the adapter testable in Node.
 
 ### Config
 
@@ -61,7 +66,7 @@ database_id}`), `properties`, `icon`, `url`.
 - Schema: `GET /v1/data_sources/:id` → `properties` keyed by name, each `{id, name, type, <type>: {...}}`;
   multi_select options at `properties[x].multi_select.options[] {id,name,color}`.
 - Create page: `POST /v1/pages` with `parent: {type:"data_source_id", data_source_id}`, `properties`,
-  `icon: {type:"external", external:{url}}`, `cover: {type:"external", external:{url}}`, `children` blocks.
+  `icon: {type:"external", external:{url}}`, `children` blocks.
 - Use plain `fetch`, not the Notion SDK (keep the Worker small). Wrap in a tiny client with typed errors
   and 429 handling (respect `Retry-After`, one retry).
 
@@ -88,31 +93,25 @@ Checkbox/status/date props (e.g. user's `Done`) are left untouched.
 Page content on create:
 
 - `icon`: favicon (external) if present, else none.
-- `cover`: og:image (external) if present and an http(s) URL.
-- children: `bookmark` block with the URL; if a note was given, a `quote` (or `callout` with 📝) block with the
-  note text. Truncate rich text to Notion's 2000-char limit per text object.
+- children: og:image as the first external `image` block if present, then a linked title paragraph
+  and an optional description paragraph. Do not set a page cover or create an unhydrated bookmark.
+  If a note was given, append a `quote` block. Split long text at Notion's 2000-char limit per text object.
 - multi_select tags: pass `{name}` objects; Notion creates unknown options. Tag names must not contain commas
   (strip/replace), trim, dedupe case-insensitively against existing options (use existing casing).
 - select values (site/type/source): same comma rule, max 100 chars.
 
 ### Metadata extraction
 
-`extractMetadata(url, html)` pure function + `fetchMetadata(url)` wrapper:
+`extractMetadata(url, html)` is an async Metascraper adapter shared by every capture path.
 
-- Fetch with a realistic browser User-Agent, `Accept: text/html`, follow redirects, 8 s timeout, read at most
-  ~1.5 MB, only parse `text/html` responses. Final URL after redirects is used to resolve relative URLs.
-- Extract: `<title>`, `og:*`, `twitter:*`, `article:published_time`, `article:author`, `meta[name=description]`,
-  `meta[name=author]`, `link[rel=canonical]`, icons (`apple-touch-icon` > `icon` PNG/SVG with largest `sizes` >
-  any `icon` > `/favicon.ico`), JSON-LD (`headline`, `name`, `description`, `image`, `author.name`,
-  `datePublished`, handle `@graph` and arrays), `<html lang>`. Decode HTML entities.
-- oEmbed fallback/enrichment for known providers when the HTML fetch fails or lacks a title:
-  YouTube (`https://www.youtube.com/oembed?format=json&url=`), Vimeo, Spotify, SoundCloud, X/Twitter
-  (`https://publish.twitter.com/oembed?url=`). Put the provider table in one file so it's easy to extend.
-- Favicon fallback when nothing usable: `https://www.google.com/s2/favicons?domain=<host>&sz=128`
-  (Notion renders `.ico` unreliably).
-- Merge order: user `title` > client `metadata` > fetched HTML > oEmbed > fallbacks (title falls back to the URL host+path).
-- Skip the server fetch entirely if client metadata already has title + (image or description) + favicon.
-- Never throw out of metadata extraction — capture must still succeed with just the URL.
+- Use Amazon-specific rules before generic title/image/description/author/date/lang/publisher/URL rules.
+- Parse full HTML, including body images and JSON-LD; clients do not extract metadata or trim pages.
+- Accept up to 2 MiB UTF-8 HTML and 16 MiB encoded API bodies. Do not persist raw HTML.
+- Browser clients send a live DOM snapshot; the device-preview Shortcut sends the complete HTTP response.
+- Without usable client HTML, fetch remotely with an 8-second timeout and 2 MiB read bound.
+- Retain known-provider oEmbed enrichment, challenge-page rejection and PNG favicon fallback.
+- Merge precedence: edited title, explicit client metadata, submitted HTML, remote metadata, URL fallback.
+- Extraction failure must still allow a URL-only capture.
 
 `inferType(url, meta)` → "Video" | "Music" | "Repo" | "Post" | "Paper" | "Article" | "Link" via a domain table
 (youtube/vimeo/twitch → Video; spotify/soundcloud/bandcamp/music.apple/beatport/discogs → Music;
@@ -194,8 +193,8 @@ builds are possible later). Name "link-router".
   `optional_host_permissions: ["https://*/*", "http://localhost/*"]` (request on save in options), or just rely
   on CORS — prefer CORS (server sends permissive CORS for /api), so no host permission needed.
 - **Popup** (action, keyboard shortcut Alt+Shift+S): on open, read active tab URL/title; inject a function via
-  `chrome.scripting.executeScript` (permissions: activeTab, scripting) that extracts `ClientMetadata` from the live
-  DOM (same fields/rules as server: og/twitter/canonical/icons/JSON-LD/lang). Fail silently on restricted pages
+  `chrome.scripting.executeScript` (permissions: activeTab, scripting) that snapshots full HTML from the live
+  DOM and submits it to the shared server extractor. Fail silently on restricted pages
   (chrome://, web store) — still allow saving URL+title.
   UI: favicon + site, editable title (single line, auto-grow), tag picker, optional note (collapsed "Add note"),
   destination dropdown only if >1, Save button. `Cmd/Ctrl+Enter` saves from anywhere; Enter in title saves.
@@ -206,8 +205,11 @@ builds are possible later). Name "link-router".
   destination in storage, shown instantly from cache and refreshed in background); fuzzy-ish substring match;
   ↑/↓/Enter to pick, Enter on non-matching text creates a new tag ("Create “foo”"), Backspace on empty input removes
   last chip, comma also commits. Show Notion option colors as chip colors if available.
-- **Context menu**: "Save link to link-router" on links, and "Save page to link-router" on pages → quick save in
-  background (no popup), using the link URL/text; badge "✓"/"!" for 2 s, plus `chrome.notifications` on error.
+- **Context menu**: "Save link to link-router…" on links, and "Save page to link-router…" on pages →
+  the same review popup as the toolbar. Pass the selected URL and source tab explicitly. Fall back to
+  the same form in a small window if opening the toolbar popup is unsupported. Never save automatically.
+  Send source HTML only when it describes the target page; fetch linked destinations
+  through `POST /api/v1/preview`. Show available image/description and warn if preview metadata is missing.
 - Popup is ≤ 380 px wide, clean, light/dark via `prefers-color-scheme`.
 - API client in one module, typed with `@link-router/shared`.
 

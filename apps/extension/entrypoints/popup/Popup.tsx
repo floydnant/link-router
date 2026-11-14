@@ -4,7 +4,9 @@ import type { CaptureResponse, ClientMetadata, DestinationSummary } from '@link-
 import { api, errorMessage } from '../../lib/api';
 import { isConfigured, settings, tagCache } from '../../lib/settings';
 import type { Settings } from '../../lib/settings';
-import { extractMetadata } from '../../lib/metadata';
+import { capturePage } from '../../lib/metadata';
+import { MAX_HTML_BYTES } from '@link-router/shared';
+import { loadCaptureTarget } from '../../lib/capture-target';
 import { normalizeTags } from '../../lib/tags';
 import type { TagOption } from '../../lib/tags';
 import { TagPicker } from '../../components/TagPicker';
@@ -15,6 +17,8 @@ export function Popup() {
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [metadata, setMetadata] = useState<ClientMetadata>({});
+  const [html, setHtml] = useState<string>();
+  const [previewWarning, setPreviewWarning] = useState('');
   const [destinations, setDestinations] = useState<DestinationSummary[]>([]);
   const [destination, setDestination] = useState('');
   const [options, setOptions] = useState<TagOption[]>([]);
@@ -46,22 +50,21 @@ export function Popup() {
         // for browser pages; the tab's URL and title remain usable.
         const [account, tabData] = await Promise.all([
           api(value).me(),
-          (async () => {
-            const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-            let extracted: ClientMetadata = {};
-            if (tab?.id !== undefined) {
-              try {
-                const scripts = await browser.scripting.executeScript({
-                  target: { tabId: tab.id },
-                  func: extractMetadata,
-                });
-                extracted = scripts[0]?.result ?? {};
-              } catch {
-                /* activeTab cannot inject into restricted pages. */
-              }
-            }
-            return { url: tab?.url ?? '', title: extracted.title ?? tab?.title ?? '', metadata: extracted };
-          })(),
+          loadCaptureTarget(window.location.search, {
+            tab: async (id) =>
+              id === undefined
+                ? (await browser.tabs.query({ active: true, currentWindow: true }))[0]
+                : browser.tabs.get(id),
+            snapshot: async (tabId) => {
+              const scripts = await browser.scripting.executeScript({
+                target: { tabId },
+                func: capturePage,
+                args: [MAX_HTML_BYTES],
+              });
+              return scripts[0]?.result ?? {};
+            },
+            preview: api(value).preview,
+          }),
         ]);
         if (cancelled) return;
         setDestinations(account.destinations);
@@ -74,6 +77,8 @@ export function Popup() {
         setUrl(tabData.url);
         setTitle(tabData.title);
         setMetadata(tabData.metadata);
+        setHtml(tabData.html);
+        setPreviewWarning(tabData.warning);
       } catch (cause) {
         if (!cancelled) setError(errorMessage(cause));
       } finally {
@@ -136,6 +141,7 @@ export function Popup() {
         note: note.trim() || undefined,
         destinationId: destination,
         source: 'extension',
+        html,
         metadata,
       });
       if (response.status === 'failed')
@@ -253,6 +259,25 @@ export function Popup() {
             )}
             <span className="truncate">{site || 'Current page'}</span>
           </div>
+          {metadata.image && (
+            <img
+              src={metadata.image}
+              alt="Page preview"
+              referrerPolicy="no-referrer"
+              className="mb-4 w-full rounded-lg"
+              style={{ maxHeight: 180, objectFit: 'cover' }}
+              onError={(event) => {
+                event.currentTarget.style.display = 'none';
+                setPreviewWarning('The preview image could not be loaded.');
+              }}
+            />
+          )}
+          {metadata.description && <p className="muted text-sm mb-4">{metadata.description}</p>}
+          {previewWarning && (
+            <p role="status" className="muted text-xs mb-4">
+              {previewWarning}
+            </p>
+          )}
           <label htmlFor="title">Title</label>
           <input
             id="title"

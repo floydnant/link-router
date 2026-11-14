@@ -1,10 +1,11 @@
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
+import { MAX_HTML_BYTES } from '@link-router/shared';
 import { extractMetadata } from './extract';
 import { oembedUrl } from './providers';
 import { httpUrl } from '../url';
 export type Fetcher = typeof fetch;
 
-const MAX_BYTES = 1_500_000;
+const MAX_BYTES = MAX_HTML_BYTES;
 export async function readLimited(response: Response, max = MAX_BYTES): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
@@ -28,6 +29,15 @@ export async function readLimited(response: Response, max = MAX_BYTES): Promise<
 // An honest bot UA: most sites serve their link-preview tags to crawlers.
 const USER_AGENT = 'Mozilla/5.0 (compatible; link-router/1.0)';
 
+// Some bot checks return HTTP 200. None of their preview fields describe the saved link.
+function contentMetadata(metadata: ClientMetadata): ClientMetadata {
+  return /^(client challenge|just a moment[.!…]*|attention required!?\s*(?:\|\s*cloudflare)?|checking your browser[.!…]*|verify you are human)$/i.test(
+    metadata.title?.trim() ?? '',
+  )
+    ? {}
+    : metadata;
+}
+
 async function fetchHtmlMetadata(url: string, fetcher: Fetcher): Promise<ClientMetadata> {
   try {
     const response = await fetcher(url, {
@@ -36,7 +46,7 @@ async function fetchHtmlMetadata(url: string, fetcher: Fetcher): Promise<ClientM
       headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
     });
     if (response.ok && response.headers.get('content-type')?.toLowerCase().includes('text/html')) {
-      return extractMetadata(response.url || url, await readLimited(response));
+      return contentMetadata(await extractMetadata(response.url || url, await readLimited(response)));
     }
     await response.body?.cancel();
   } catch {
@@ -94,8 +104,15 @@ export async function resolveMetadata(
   fetcher: Fetcher = fetch,
 ): Promise<ClientMetadata> {
   let fetched: ClientMetadata = {};
-  const client = request.metadata ?? {};
-  if (!(client.title && (client.image || client.description) && client.favicon)) {
+  // Device fetches can succeed when a site blocks requests from cloud datacenters.
+  // Parse the submitted HTML against the saved URL; never execute its scripts.
+  const shared = request.html ? contentMetadata(await extractMetadata(request.url, request.html)) : {};
+  const client = mergeMetadata(shared, contentMetadata(request.metadata ?? {}));
+  // A usable client page is authoritative; do not refetch it from another session.
+  if (
+    !(request.html && (shared.title || shared.image || shared.description)) &&
+    !(client.title && (client.image || client.description) && client.favicon)
+  ) {
     try {
       fetched = await fetchMetadata(request.url, fetcher);
     } catch {

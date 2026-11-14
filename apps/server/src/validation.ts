@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_HTML_BYTES } from '@link-router/shared';
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
 import { httpUrl } from './url';
 const webUrl = z
@@ -17,6 +18,15 @@ const metadata: z.ZodType<ClientMetadata> = z.object({
   ogType: z.string().max(200).optional(),
   lang: z.string().max(100).optional(),
 });
+const sharedHtml = z
+  .string()
+  .max(MAX_HTML_BYTES)
+  .refine(
+    (value) => new TextEncoder().encode(value).length <= MAX_HTML_BYTES,
+    'HTML must be at most 2 MiB of UTF-8 data',
+  )
+  .optional();
+export const previewSchema = z.object({ url: webUrl, html: sharedHtml });
 export const captureSchema: z.ZodType<CaptureRequest> = z.object({
   url: webUrl,
   title: z.string().trim().max(10000).optional(),
@@ -25,5 +35,6 @@ export const captureSchema: z.ZodType<CaptureRequest> = z.object({
   source: z.string().trim().max(100).optional(),
   destinationId: z.string().max(200).optional(),
   metadata: metadata.optional(),
+  html: sharedHtml,
   allowDuplicate: z.boolean().optional(),
 });

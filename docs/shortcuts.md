@@ -1,63 +1,121 @@
-# Apple Shortcuts (iPhone, iPad, Mac share sheet)
+# Apple Shortcuts
 
-Two shortcuts give you a system-wide "Save to link-router" share target on iOS and macOS. They sync via
-iCloud, so build them once on either device.
+The Shortcut clients are part of the app: their generated sources and signed
+installers live in [`apps/shortcuts`](../apps/shortcuts), alongside the server and
+extension clients. This document covers installation and maintenance.
 
-You need:
+## Install
 
-- your server URL, e.g. `https://link-router.<you>.workers.dev`
-- an API key from **Dashboard → API keys** (create one per device, e.g. "iPhone", "Mac")
+Open the desired `.shortcut` file in Finder (or transfer it to your iPhone and open
+it there):
 
-> Action names below are as they appear in the Shortcuts app (iOS/macOS 26). Search the action list by name.
+- [Save with device preview](<../apps/shortcuts/Save with device preview.shortcut>):
+  fetches the shared page on the device, sends complete HTML, then saves it.
+- [Save to link-router](<../apps/shortcuts/Save to link-router.shortcut>):
+  sends the URL and lets the server fetch metadata.
+- [Save with tags](<../apps/shortcuts/Save with tags.shortcut>):
+  selects existing tags, asks for an optional note, then sends the URL. This variant
+  currently uses server fetching rather than the device-preview step.
 
----
+The import questions ask for the server URL and a **device API key**. For this demo,
+the URL is prefilled as `https://link-router.link-router-server.workers.dev`.
+Paste the raw device key, **without** `Bearer`. The workflow adds that prefix to
+its Authorization header. Do not enter the Notion integration token.
 
-## 1. Save to link-router (one tap)
+The current private demo's device-key setup is in the ignored
+`.secrets/shortcut-setup.txt`. The public OAuth dashboard is not configured yet;
+there is no public signup or key-issuance flow for new users.
 
-1. New shortcut → name it **Save to link-router**, pick an icon.
-2. Tap the **ⓘ / Details** button → enable **Show in Share Sheet** (and on Mac also **Use as Quick Action** if you
-   want it in Finder/Services). Set **Share Sheet Types** to **URLs**, **Safari web pages**, **Text**.
-   Set "If there's no input" → **Get Clipboard** (handy when launched from the widget/Spotlight).
-3. Add **Text** → paste your server URL. Rename the variable (tap it → Rename) to `Server`.
-4. Add **Text** → paste your API key. Rename to `Key`.
-5. Add **Get URLs from Input** (input: _Shortcut Input_). Then **Get Item from List** → _First Item_.
-   Rename to `Link`.
-6. Add **Get Device Details** → _Device Model_. Add **If** _Device Model_ _is_ `Mac` → **Text** `macos`,
-   **Otherwise** → **Text** `ios`, **End If**. Rename the If result to `Source`.
-7. Add **Get Contents of URL**:
-   - URL: `Server` + `/api/v1/captures`
-   - Method: **POST**
-   - Headers: `Authorization` = `Bearer ` + `Key`
-   - Request Body: **JSON** with fields
-     - `url` (Text) = `Link`
-     - `source` (Text) = `Source`
-8. Add **Get Dictionary Value** → key `title` from _Contents of URL_. Add another → key `duplicate`.
-9. Add **If** `duplicate` _is_ `1` / true → **Show Notification** "Already saved: `title`",
-   **Otherwise** → **Show Notification** "Saved: `title`". **End If**.
+After import, use the app's Share menu with a URL or text containing a URL. The
+workflows take the first URL. Shortcuts can sync between Mac and iPhone through
+iCloud. These workflows require shared input; clipboard-only launching is not
+implemented. If updating, replace the installed copy, or remove the old copy and
+import again if it remains unchanged.
 
-Error handling: if the server returns an error, _Get Dictionary Value_ `title` is empty. Optionally add
-**Get Dictionary Value** `error.message` and show it when `title` has no value.
+To launch the current installer from Terminal:
 
-## 2. Save with tags
+```sh
+open 'apps/shortcuts/Save with device preview.shortcut'
+```
 
-Duplicate **Save to link-router**, rename to **Save with tags**, then insert before _Get Contents of URL_:
+The generic device-preview flow has no intentional text-entry prompts during a
+save. Server/key questions belong to installation. The tags variant deliberately
+asks for a note. A runtime prompt titled only “Text” indicates a broken variable
+connection or an older generated workflow.
 
-1. **Get Contents of URL** → `Server` + `/api/v1/tags?format=text`, Method **GET**, header
-   `Authorization` = `Bearer ` + `Key`.
-2. **Split Text** → by **New Lines**.
-3. **Choose from List** → enable **Select Multiple**, prompt "Tags".
-4. In the capture request's JSON body, add a field `tags` of type **Array** and set its value to the
-   _Chosen Item_ variable (Shortcuts serialises a list variable as a JSON array). Verify this on first
-   use; if your Shortcuts version sends it as a single string, switch to the Form body described below.
-5. **Ask for Input** → Text, prompt "Note (optional)", allow empty. Add JSON field `note` (Text) = _Provided Input_.
+## What is sent
 
-New tags: Choose from List only offers existing tags. To add a new one, use the extension, or add
-another **Ask for Input** "New tags (comma separated)" and send the form-encoded variant instead
-(Request Body **Form**: `url`, `tags` as comma-separated text, `note`, `source`) — the server accepts
-`application/x-www-form-urlencoded` with comma-separated `tags`.
+The device-preview workflow performs:
 
-## Sharing with others
+1. Extract the first URL from Shortcut Input.
+2. GET the URL on the device with Get Contents of URL.
+3. URL-encode the complete response into the `html` field of a capture request.
+4. POST to `/api/v1/captures` with the device key and `source=shortcut`.
+5. Inspect top-level response keys before reading either `error.message` or `title`.
+6. Show the result in a notification.
 
-Shortcuts → right-click the shortcut → **Share → Copy iCloud Link**. Before sharing, replace your key with an
-empty Text and add the two Text actions as **Import Questions** (Details → Setup) so recipients are asked for
-their server URL and API key on install.
+The server's Metascraper pipeline owns extraction. There is no regex matching,
+head-only filtering, HTML truncation or deliberate rich-text conversion in the
+Shortcut. Full body content and JSON-LD are needed for sites such as Amazon.
+HTML is limited to 2 MiB UTF-8; encoded API requests to 16 MiB. Oversized input is
+rejected rather than silently cropped. Raw HTML is not stored or executed.
+
+A device GET is a fresh request. It does not inherit Arc/Chrome cookies, login or
+rendered DOM, and a blocked/failed GET can stop the workflow. Use URL-only Save as
+a fallback. The extension is the capture path for an already loaded private page;
+login state everywhere is not a requirement.
+
+Duplicates return the existing Notion page without refreshing it. If an older
+save lacks an image, use `/api/v1/preview` to test extraction without writing another
+page, or remove the specific test page before testing delivery again.
+
+## Generate and sign
+
+Requirements: Python 3 and a Mac with a working Apple Shortcuts command-line tool.
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 scripts/generate-shortcuts.py
+python3 scripts/generate-shortcuts.py --sign
+```
+
+- `.wflow` files are editable XML property-list sources generated by the script.
+- `.shortcut` files are signed, importable packages. Use these to install.
+- Change `scripts/generate-shortcuts.py`, then regenerate; do not patch generated
+  files by hand. Preserve import questions and keep templates credential-free.
+- `--server URL` changes the default server and `--out DIR` selects an output folder.
+- Signing uses `shortcuts sign --mode anyone` through iCloud. No developer signing
+  certificate was needed. Never embed private keys in a workflow sent for signing.
+- The generator signs to a fresh staging path and replaces a prior installer only
+  on success. Replacing output directly caused misleading file-not-found errors.
+
+The local Mac's `/usr/bin/shortcuts` has been killed even for `--help`. Signing
+worked on `floydcode@floydcode.local`. When using that machine, copy only the
+credential-free generator, generate/sign there with an explicit `--out` directory,
+and copy all resulting `.shortcut` files back to `apps/shortcuts`. Do not depend on
+an old `/tmp` directory existing. See `AGENTS.md` for the variable-encoding pitfalls
+and `docs/project-status.md` for the verification boundary.
+
+The regression checks exercise emitted success/error/duplicate response branches
+with strict missing-key behavior and ensure the device workflow sends the complete
+response without matching, trimming or unintended Ask actions. They do not run
+Apple's workflow engine. Verify import and execution separately when changing it.
+
+## Minimal manual fallback
+
+If signing is unavailable, the URL-only version can be built manually:
+
+1. Create a Shortcut named **Save to link-router**. Enable **Show in Share Sheet**
+   and accept **URLs** and **Text**.
+2. Add **Get URLs from Input**, using **Shortcut Input**.
+3. Add **Get Item from List**, choosing **First Item**.
+4. Add **Get Contents of URL** pointing to
+   `https://link-router.link-router-server.workers.dev/api/v1/captures`.
+   Set Method **POST**, Authorization header to `Bearer YOUR_DEVICE_KEY`, and
+   Request Body **JSON**. Add text fields `url` = the Item from List variable and
+   `source` = `shortcut`.
+5. Add **Show Result** using Contents of URL. It displays success, duplicate status
+   or the API error without looking up an absent dictionary key.
+
+Do not unconditionally read `error.message` after a successful response, or `title`
+after an error response: missing dictionary keys throw in Shortcuts.

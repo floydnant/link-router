@@ -3,17 +3,18 @@
   "name": "link-router",
   "main": "src/index.tsx",
   "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "PUBLIC_URL": "http://localhost:8787",
+    "PUBLIC_URL": "https://link-router.link-router-server.workers.dev",
     "NOTION_CLIENT_ID": "",
-    "GITHUB_URL": "https://github.com/OWNER/link-router",
+    "GITHUB_URL": "https://github.com/floydnant",
     "ALLOW_DEV_LOGIN": "false",
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "link-router",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5447e6de-077d-43bf-b30d-d7d9ff46d3b6",
       "migrations_dir": "migrations",
     },
   ],

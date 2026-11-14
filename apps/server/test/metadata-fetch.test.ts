@@ -2,15 +2,70 @@ import { describe, expect, it, vi } from 'vitest';
 import { fetchMetadata, readLimited, resolveMetadata } from '../src/metadata/fetch';
 import { json } from './helpers';
 describe('best effort metadata fetch', () => {
+  it('uses device-fetched HTML, resolves relative images, and prefers live client metadata', async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const result = await resolveMetadata(
+      {
+        url: 'https://artist.bandcamp.com/album/record',
+        html: '<title>Actual album</title><meta property="og:description" content="Album summary"><meta property="og:image" content="/art.jpg"><link rel="icon" href="/icon.png">',
+        metadata: { title: 'Live album title' },
+      },
+      fetcher,
+    );
+    expect(result).toMatchObject({
+      title: 'Live album title',
+      description: 'Album summary',
+      image: 'https://artist.bandcamp.com/art.jpg',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('does not trust a challenge page fetched on the device either', async () => {
+    const result = await resolveMetadata(
+      { url: 'https://artist.bandcamp.com/album/record', html: '<title>Client Challenge</title>' },
+      vi.fn<typeof fetch>().mockRejectedValue(new Error('offline')),
+    );
+    expect(result.title).toBe('artist.bandcamp.com/album/record');
+  });
+  it('discards HTTP 200 bot-check previews instead of saving their titles and images', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(
+        async () =>
+          new Response(
+            '<title>Client Challenge</title><meta name="description" content="Verify you are human"><meta property="og:image" content="/challenge.png">',
+            { headers: { 'Content-Type': 'text/html' } },
+          ),
+      );
+    const result = await resolveMetadata({ url: 'https://artist.bandcamp.com/album/record' }, fetcher);
+    expect(result.title).toBe('artist.bandcamp.com/album/record');
+    expect(result).not.toHaveProperty('image');
+    expect(result).not.toHaveProperty('description');
+  });
+  it('uses live browser metadata when the server gets a challenge page', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('<title>Client Challenge</title>', {
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    expect(
+      await resolveMetadata(
+        {
+          url: 'https://artist.bandcamp.com/album/record',
+          metadata: { title: 'Record, by Artist', image: 'https://images.example/art.jpg' },
+        },
+        fetcher,
+      ),
+    ).toMatchObject({ title: 'Record, by Artist', image: 'https://images.example/art.jpg' });
+  });
   it('resolves URLs against the final redirect URL and sends HTML headers', async () => {
     const response = new Response('<title>Final</title><meta property="og:image" content="cover.png">', {
       headers: { 'Content-Type': 'text/html' },
     });
-    Object.defineProperty(response, 'url', { value: 'https://final.example/post/' });
+    Object.defineProperty(response, 'url', { value: 'https://final.example.com/post/' });
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
     expect(await fetchMetadata('https://old.example', fetcher)).toMatchObject({
       title: 'Final',
-      image: 'https://final.example/post/cover.png',
+      image: 'https://final.example.com/post/cover.png',
     });
     expect(fetcher.mock.calls[0]![1]).toMatchObject({ redirect: 'follow', headers: { Accept: 'text/html' } });
     expect(fetcher.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);

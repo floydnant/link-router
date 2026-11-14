@@ -4,6 +4,23 @@ const config = { serverUrl: 'https://links.example/', apiKey: ' lr_secret ' };
 afterEach(() => vi.unstubAllGlobals());
 
 describe('API client', () => {
+  it('sends full HTML to preview without creating a capture', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(Response.json({ title: 'Product', image: 'https://example.com/product.jpg' }));
+    vi.stubGlobal('fetch', fetch);
+    const html = '<html><body><img id="landingImage" src="/product.jpg"></body></html>';
+    await api(config).preview('https://example.com/product', html);
+    expect(fetch).toHaveBeenCalledWith(
+      'https://links.example/api/v1/preview',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'omit',
+        body: JSON.stringify({ url: 'https://example.com/product', html }),
+      }),
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+  });
   it('normalizes the server base without discarding a deployment path', () => {
     expect(normalizeServerUrl(' https://links.example/router/ ')).toBe('https://links.example/router');
     for (const url of [

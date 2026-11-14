@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
+import { MAX_HTML_BYTES, MAX_API_BODY_BYTES } from '@link-router/shared';
 import { database, seed, seedKey, apiKey, json } from './helpers';
 import { decrypt } from '../src/crypto';
 let db: ReturnType<typeof database>;
@@ -19,6 +20,98 @@ async function webSession() {
   return { Cookie: 'lr_session=ses_test', Origin: db.env.PUBLIC_URL };
 }
 describe('API routes', () => {
+  it('delivers a large full-HTML form capture with a body image, without storing the HTML', async () => {
+    await seed(db.env);
+    await seedKey(db.env);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(json({ id: 'page', url: 'https://notion.so/page' }));
+    vi.stubGlobal('fetch', fetcher);
+    const html =
+      '<html><head><title>Device product</title></head><body><!--' +
+      'padding'.repeat(30000) +
+      '--><h1 id="productTitle">Device product</h1><img class="a-dynamic-image" data-old-hires="https://images.example.com/product.jpg"></body></html>';
+    const result = await app.request(
+      '/api/v1/captures',
+      {
+        method: 'POST',
+        headers: { ...bearer, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          url: 'https://www.amazon.de/dp/test',
+          html,
+          source: 'shortcut',
+        }).toString(),
+      },
+      db.env,
+    );
+    expect(result.status).toBe(201);
+    expect(fetcher).toHaveBeenCalledOnce();
+    const payload = JSON.parse(String(fetcher.mock.calls[0]![1]!.body));
+    expect(payload.children[0]).toMatchObject({
+      type: 'image',
+      image: { external: { url: 'https://images.example.com/product.jpg' } },
+    });
+    const saved = await db.env.DB.prepare('SELECT metadata_json FROM captures').first<string>(
+      'metadata_json',
+    );
+    expect(saved).not.toContain('padding');
+    expect(JSON.parse(saved!)).toMatchObject({ image: 'https://images.example.com/product.jpg' });
+  });
+  it('accepts bounded HTML from a device and rejects oversized UTF-8 without fetching', async () => {
+    await seed(db.env);
+    await seedKey(db.env);
+    const fetcher = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetcher);
+    const preview = (html: string) =>
+      app.request(
+        '/api/v1/preview',
+        {
+          method: 'POST',
+          headers: { ...bearer, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: 'https://example.com', html }),
+        },
+        db.env,
+      );
+    const response = await preview(
+      '<title>Device title</title><meta name="description" content="Summary"><link rel="icon" href="/icon.png">',
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ title: 'Device title', description: 'Summary' });
+    expect((await preview('a'.repeat(MAX_HTML_BYTES + 1))).status).toBe(400);
+    expect((await preview('漢'.repeat(Math.floor(MAX_HTML_BYTES / 3) + 1))).status).toBe(400);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM captures').first('n')).toBe(0);
+  });
+  it('previews metadata without creating captures or contacting Notion and validates the URL', async () => {
+    await seed(db.env);
+    await seedKey(db.env);
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response('<title>A target page</title><meta property="og:image" content="/art.jpg">', {
+          headers: { 'Content-Type': 'text/html' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const request = (url: string) => ({
+      method: 'POST',
+      headers: { ...bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    const result = await app.request('/api/v1/preview', request('https://example.com/page'), db.env);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      title: 'A target page',
+      image: 'https://example.com/art.jpg',
+    });
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM captures').first('n')).toBe(0);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect((await app.request('/api/v1/preview', request('javascript:alert(1)'), db.env)).status).toBe(400);
+    expect(
+      (await app.request('/api/v1/preview', { ...request('https://example.com'), headers: {} }, db.env))
+        .status,
+    ).toBe(401);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
   it('returns JSON 401 with CORS and answers preflight without auth', async () => {
     const response = await app.request('/api/v1/me', {}, db.env);
     expect(response.status).toBe(401);
@@ -44,7 +137,11 @@ describe('API routes', () => {
   it('includes CORS on oversized request errors', async () => {
     const response = await app.request(
       '/api/v1/captures',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'x'.repeat(128001) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: 'x'.repeat(MAX_API_BODY_BYTES + 1),
+      },
       db.env,
     );
     expect(response.status).toBe(413);

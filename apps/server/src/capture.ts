@@ -86,11 +86,14 @@ export async function capture(
         page = await client.createPage(await build(false));
       } catch (error) {
         if (!(error instanceof NotionError && error.code === 'validation_error')) throw error;
-        // Either the schema changed under us or Notion rejected an icon/cover URL.
+        // Either the schema changed under us or Notion rejected an external image URL.
         // Retry once with a fresh schema and without the external images.
         attempts++;
-        const { icon: _icon, cover: _cover, ...payload } = await build(true);
-        page = await client.createPage(payload);
+        const { icon: _icon, ...payload } = await build(true);
+        page = await client.createPage({
+          ...payload,
+          children: (payload.children as { type: string }[]).filter((block) => block.type !== 'image'),
+        });
       }
     }
 

@@ -20,7 +20,7 @@ async function setup(refresh = false) {
   return db;
 }
 describe('capture delivery with real SQLite queries and mocked fetch', () => {
-  it('creates a page with icon, cover, bookmark, note, tags, and mapped properties', async () => {
+  it('creates a page with icon, top image, linked preview, note, tags, and mapped properties', async () => {
     const { env } = await setup();
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json(page));
     const response = await capture(
@@ -46,7 +46,6 @@ describe('capture delivery with real SQLite queries and mocked fetch', () => {
     expect(payload).toMatchObject({
       parent: { type: 'data_source_id', data_source_id: 'source-1' },
       icon: { external: { url: complete.favicon } },
-      cover: { external: { url: complete.image } },
       properties: {
         Name: { title: [{ text: { content: complete.title } }] },
         URL: { url: 'https://github.com/org/repo' },
@@ -57,7 +56,14 @@ describe('capture delivery with real SQLite queries and mocked fetch', () => {
         Source: { rich_text: [{ text: { content: 'extension' } }] },
       },
       children: [
-        { type: 'bookmark', bookmark: { url: 'https://github.com/org/repo' } },
+        { type: 'image', image: { external: { url: complete.image } } },
+        {
+          type: 'paragraph',
+          paragraph: {
+            rich_text: [{ text: { content: complete.title, link: { url: 'https://github.com/org/repo' } } }],
+          },
+        },
+        { type: 'paragraph', paragraph: { rich_text: [{ text: { content: complete.description } }] } },
         { type: 'quote', quote: { rich_text: [{ text: { content: 'Remember this' } }] } },
       ],
     });
@@ -192,7 +198,7 @@ describe('capture delivery with real SQLite queries and mocked fetch', () => {
     expect(response).toMatchObject({ duplicate: true, title: complete.title });
     expect(fetcher).toHaveBeenCalledOnce(); // only the Notion page lookup
   });
-  it('retries a validation error without the external icon and cover', async () => {
+  it('retries a validation error without the external icon and image block', async () => {
     const { env } = await setup();
     const fetcher = vi
       .fn<typeof fetch>()
@@ -203,6 +209,8 @@ describe('capture delivery with real SQLite queries and mocked fetch', () => {
     const retry = JSON.parse(String(fetcher.mock.calls[2]![1]!.body));
     expect(retry).not.toHaveProperty('icon');
     expect(retry).not.toHaveProperty('cover');
+    expect(retry.children.some((block: { type: string }) => block.type === 'image')).toBe(false);
+    expect(retry.children[0].paragraph.rich_text[0].text.link.url).toBe('https://example.com/');
     expect(retry.properties.Name.title[0].text.content).toBe(complete.title);
   });
   it('records unexpected errors as failed and rethrows them unchanged (500, not upstream)', async () => {

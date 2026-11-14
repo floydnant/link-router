@@ -7,13 +7,17 @@
  */
 
 export const API_VERSION = 'v1';
+/** Clients send complete HTML or omit it; they must not trim it or extract tags. */
+export const MAX_HTML_BYTES = 2 * 1024 * 1024;
+/** Allows worst-case URL-encoded or JSON-escaped HTML plus capture fields. */
+export const MAX_API_BODY_BYTES = 16 * 1024 * 1024;
 
 /** Where a capture came from. Free-form on the wire, but clients should use these. */
 export type CaptureSource = 'extension' | 'ios' | 'macos' | 'shortcut' | 'api' | (string & {});
 
 /**
- * Metadata a client already extracted (e.g. the extension reads it from the live DOM,
- * which also works for pages behind logins or bot protection).
+ * Optional metadata supplied by older or third-party clients. Current browser and
+ * device-preview clients send complete HTML for extraction on the server.
  * Every field is optional; the server merges this over what it fetches itself.
  */
 export interface ClientMetadata {
@@ -34,6 +38,13 @@ export interface ClientMetadata {
   lang?: string;
 }
 
+/** POST /api/v1/preview accepts PreviewRequest and returns ClientMetadata without creating a capture. */
+export interface PreviewRequest {
+  url: string;
+  /** Complete device HTML, at most MAX_HTML_BYTES in UTF-8. Never stored. */
+  html?: string;
+}
+
 /** POST /api/v1/captures */
 export interface CaptureRequest {
   url: string;
@@ -47,6 +58,8 @@ export interface CaptureRequest {
   /** Destination id; omitted = the user's default destination. */
   destinationId?: string;
   metadata?: ClientMetadata;
+  /** Complete device HTML, at most MAX_HTML_BYTES in UTF-8. Never stored. */
+  html?: string;
   /**
    * When the same (normalized) URL was already saved to this destination and the
    * Notion page still exists, the server returns the existing page with

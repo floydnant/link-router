@@ -37,13 +37,19 @@ comma commits a tag and Backspace on an empty tag input removes the last chip.
 Pending tag text is included when saving. The popup closes about 1.5 seconds after
 a successful save, unless the pointer is on **Open in Notion**.
 
-Right-click a link or page for a quick save to the configured default destination.
-The toolbar badge shows ✓ or ! for two seconds; failures also show a notification.
-Quick saves never set a title explicitly: a saved link's title comes from the server
-fetching the target page; a saved page sends its live-DOM metadata (or just the tab
-title on restricted pages where extraction is blocked).
+Right-click a link or page to open the same review form as the toolbar button.
+Nothing is saved until you choose Save. Older Chromium builds that cannot open
+the toolbar popup show the same form in a small window instead.
 
-Tests cover the actual serialized DOM extractor using realistic HTML fixtures,
+Current pages send their complete live DOM HTML to the authenticated server
+preview endpoint, which extracts metadata with Metascraper. Other links use URL-only
+server fetching; the parent page's title and image are never attached to a linked
+destination. The form shows the image/description when available and warns when
+metadata is missing. To capture a protected link's live metadata, open that link
+in a tab and invoke the extension there. A context-menu click does not grant access
+to the linked destination's DOM or browser session.
+
+Tests cover the actual serialized DOM snapshot, source/target isolation, full-HTML preview requests,
 tag normalization/matching, picker keyboard interaction, and API requests/errors. No running server is required.
 After each production build, load/reload `.output/chrome-mv3` in the extensions
 page. Development builds may include WXT's development-only permissions.

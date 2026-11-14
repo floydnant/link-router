@@ -4,6 +4,7 @@ import type {
   CaptureResponse,
   MeResponse,
   TagsResponse,
+  ClientMetadata,
 } from '@link-router/shared';
 import type { Settings } from './settings';
 
@@ -68,6 +69,7 @@ export function api(config: Pick<Settings, 'serverUrl' | 'apiKey'>) {
     tags: (destinationId: string) =>
       request<TagsResponse>(`/tags?destinationId=${encodeURIComponent(destinationId)}`),
     capture: (body: CaptureRequest) => request<CaptureResponse>('/captures', body),
+    preview: (url: string, html?: string) => request<ClientMetadata>('/preview', { url, html }),
   };
 }
 

@@ -115,17 +115,35 @@ export function buildPagePayload(
       properties[name] = { select: { name: optionName(value) } };
   }
   const children: unknown[] = [];
+  const image = notionUrl(meta.image);
+  if (image)
+    children.push({ object: 'block', type: 'image', image: { type: 'external', external: { url: image } } });
   if (notionUrl(request.url))
-    children.push({ object: 'block', type: 'bookmark', bookmark: { url: request.url } });
+    children.push({
+      object: 'block',
+      type: 'paragraph',
+      paragraph: {
+        rich_text: [
+          {
+            type: 'text',
+            text: { content: (meta.title ?? request.url).slice(0, 2000), link: { url: request.url } },
+          },
+        ],
+      },
+    });
+  if (meta.description)
+    children.push({
+      object: 'block',
+      type: 'paragraph',
+      paragraph: { rich_text: longText(meta.description) },
+    });
   if (request.note)
     children.push({ object: 'block', type: 'quote', quote: { rich_text: longText(request.note) } });
   const icon = notionUrl(meta.favicon);
-  const cover = notionUrl(meta.image);
   return {
     parent: { type: 'data_source_id', data_source_id: dataSourceId },
     properties,
     children,
     ...(icon ? { icon: { type: 'external', external: { url: icon } } } : {}),
-    ...(cover ? { cover: { type: 'external', external: { url: cover } } } : {}),
   };
 }

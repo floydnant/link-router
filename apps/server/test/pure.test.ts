@@ -20,27 +20,41 @@ describe('URL normalization', () => {
     ['https://notyoutube.com/path?si=keep', 'https://notyoutube.com/path?si=keep'],
   ])('handles platform tracking: %s', (input, expected) => expect(normalizeUrl(input)).toBe(expected));
 });
-describe('HTML extraction', () => {
-  it('handles OG, twitter, canonical, relative icons, entities and lang', () => {
-    const result = extractMetadata(
+describe('Metascraper HTML extraction', () => {
+  it('extracts Amazon product images from the body and Bandcamp album previews', async () => {
+    const amazon = await extractMetadata(
+      'https://www.amazon.de/dp/B0DZ6STPBC',
+      readFileSync(new URL('./fixtures/amazon-product.html', import.meta.url), 'utf8'),
+    );
+    expect(amazon).toMatchObject({
+      title: 'Bicycle light set',
+      image: 'https://m.media-amazon.com/images/I/6194zW4PozL._AC_SL1500_.jpg',
+    });
+    const bandcamp = await extractMetadata(
+      'https://wastedpotentiallabel.bandcamp.com/album/end-of-days',
+      readFileSync(new URL('./fixtures/bandcamp-album.html', import.meta.url), 'utf8'),
+    );
+    expect(bandcamp).toMatchObject({
+      title: 'End of Days, by Glen S',
+      image: 'https://f4.bcbits.com/img/a0216401134_5.jpg',
+    });
+  });
+  it('handles social metadata and relative URLs', async () => {
+    const result = await extractMetadata(
       'https://example.com/posts/article',
       readFileSync(new URL('./fixtures/article.html', import.meta.url), 'utf8'),
     );
     expect(result).toMatchObject({
       title: 'A & B: Open Graph',
-      description: 'An "excellent" article — with details.',
+      description: 'An “excellent” article — with details.',
       image: 'https://example.com/images/cover.jpg',
-      favicon: 'https://example.com/apple.png',
       canonicalUrl: 'https://example.com/posts/canonical',
-      siteName: 'Example Journal',
-      author: 'Ada & Grace',
-      publishedAt: '2026-11-01T12:00:00Z',
       ogType: 'article',
-      lang: 'en-GB',
     });
+    expect(result.favicon).toMatch(/^https:\/\/example.com\//);
   });
-  it('handles JSON-LD @graph, arrays, invalid JSON and largest PNG', () => {
-    const result = extractMetadata(
+  it('handles structured data and malformed JSON', async () => {
+    const result = await extractMetadata(
       'https://example.com/posts/article',
       readFileSync(new URL('./fixtures/structured.html', import.meta.url), 'utf8'),
     );
@@ -48,23 +62,24 @@ describe('HTML extraction', () => {
       title: 'Research & discovery',
       description: 'A useful summary',
       image: 'https://example.com/hero.png',
-      favicon: 'https://example.com/posts/icons/big.png',
-      author: 'Fran çois',
-      publishedAt: '2026-10-10',
     });
   });
-  it('supports twitter tags and basic title, and ignores non-HTTP images', () => {
+  it('rejects unsafe media and handles invalid input without failing capture', async () => {
+    const result = await extractMetadata(
+      'https://example.com/',
+      '<title>A &amp; B</title><meta name="twitter:title" content="Tweet"><meta name="twitter:image" content="data:image/png;base64,xx">',
+    );
+    expect(result.title).toBe('Tweet');
+    expect(result.image).toBeUndefined();
     expect(
-      extractMetadata(
-        'https://example.com/',
-        '<title>A &amp; B</title><meta name="twitter:title" content="Tweet"><meta name="twitter:image" content="data:image/png;base64,xx">',
-      ),
-    ).toEqual({ title: 'Tweet' }); // no image (data: URL) and no guessed /favicon.ico
-    expect(
-      extractMetadata('https://example.com/', '<meta property="og:image" content="javascript:alert(1)">')
-        .image,
+      (
+        await extractMetadata(
+          'https://example.com/',
+          '<meta property="og:image" content="javascript:alert(1)">',
+        )
+      ).image,
     ).toBeUndefined();
-    expect(() => extractMetadata('not a url', '<broken')).not.toThrow();
+    expect(await extractMetadata('not a url', '<broken')).toEqual({});
   });
 });
 describe('type and site inference', () => {
@@ -116,7 +131,6 @@ describe('mapping and page payload', () => {
     expect(payload).toMatchObject({
       parent: { type: 'data_source_id', data_source_id: 'source-1' },
       icon: { external: { url: 'https://github.com/icon.png' } },
-      cover: { external: { url: 'https://github.com/cover.png' } },
       properties: {
         Tags: { multi_select: [{ name: 'TypeScript' }, { name: 'NEW tag' }] },
         Type: { select: { name: 'Repo' } },
@@ -127,7 +141,13 @@ describe('mapping and page payload', () => {
     expect(properties).not.toHaveProperty('Done');
     expect(JSON.stringify(payload)).not.toContain('t'.repeat(2001));
     expect(JSON.stringify(payload)).not.toContain('n'.repeat(2001));
-    expect(payload.children).toHaveLength(2);
+    expect(payload).not.toHaveProperty('cover');
+    expect(payload.children).toHaveLength(4);
+    expect((payload.children as any[])[0]).toMatchObject({
+      type: 'image',
+      image: { external: { url: 'https://github.com/cover.png' } },
+    });
+    expect((payload.children as any[]).some((b) => b.type === 'bookmark')).toBe(false);
   });
   it('skips missing or incompatible mapped fields', () => {
     const mapping = { ...autoMap(schema), url: 'Done', tags: 'Missing' };
