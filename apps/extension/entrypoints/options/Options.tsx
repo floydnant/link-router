@@ -3,12 +3,13 @@ import type { MeResponse } from '@link-router/shared';
 import { api, errorMessage, normalizeServerUrl } from '../../lib/api';
 import { settings } from '../../lib/settings';
 import type { Settings } from '../../lib/settings';
+import { Icon } from '../../components/Icon';
 
 export function Options() {
   const [value, setValue] = useState<Settings>({ serverUrl: '', apiKey: '', defaultDestinationId: '' });
   const [loaded, setLoaded] = useState(false);
   const [account, setAccount] = useState<MeResponse>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'test' | 'save'>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -29,11 +30,11 @@ export function Options() {
     if (key !== 'defaultDestinationId') setAccount(undefined);
   }
   async function connect(save: boolean) {
-    setBusy(true);
+    setBusy(save ? 'save' : 'test');
     setMessage('');
     setError('');
     try {
-      if (!value.apiKey.trim()) throw new Error('Enter the API key from your server’s dashboard.');
+      if (!value.apiKey.trim()) throw new Error('Enter the API key from your server’s Settings page.');
       const config = {
         ...value,
         serverUrl: normalizeServerUrl(value.serverUrl),
@@ -55,123 +56,197 @@ export function Options() {
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   }
 
+  const mod = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl';
   return (
-    <main className="options mx-auto px-6 py-12">
-      <header className="brand mb-10">
-        <span className="brand-icon">↗</span>link-router{' '}
-        <span className="muted font-normal text-sm ml-2">Options</span>
+    <div className="options-page">
+      <header className="options-topbar">
+        <span className="brand">
+          <span className="brand-mark">
+            <Icon name="arrow" size={14} />
+          </span>
+          link-router
+        </span>
+        <span className="divider" aria-hidden="true" />
+        <span className="crumb">Extension options</span>
       </header>
-      <h1 className="text-2xl mb-2">Connect your link library.</h1>
-      <p className="muted mb-8">Use your server URL and a device API key from its dashboard.</p>
-      <form
-        className="card"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void connect(true);
-        }}
-      >
-        <fieldset disabled={busy || !loaded} className="space-y-5">
-          <div>
-            <label htmlFor="server">Server URL</label>
-            <input
-              id="server"
-              type="url"
-              required
-              placeholder="https://links.example.com"
-              autoComplete="url"
-              value={value.serverUrl}
-              onChange={(event) => update('serverUrl', event.target.value)}
-            />
-            <p className="hint">The base URL of your link-router server, without /api/v1.</p>
-          </div>
-          <div>
-            <label htmlFor="api-key">API key</label>
-            <div className="flex gap-2">
-              <input
-                id="api-key"
-                type={showKey ? 'text' : 'password'}
-                required
-                placeholder="lr_…"
-                autoComplete="off"
-                spellCheck={false}
-                value={value.apiKey}
-                onChange={(event) => update('apiKey', event.target.value)}
-              />
-              <button
-                type="button"
-                className="secondary shrink-0"
-                aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                onClick={() => setShowKey(!showKey)}
-              >
-                {showKey ? 'Hide' : 'Show'}
+      <main className="settings">
+        <header className="settings-header">
+          <h1>Connect your link library</h1>
+          <p>Use your server URL and a device API key from your server’s Settings page.</p>
+        </header>
+        <form
+          className="panel"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connect(true);
+          }}
+        >
+          <fieldset disabled={Boolean(busy) || !loaded} className="contents">
+            <section className="panel-section" aria-labelledby="server-heading">
+              <div className="panel-heading">
+                <h2 id="server-heading">Server</h2>
+                <p>Stored locally in this browser and sent only to your server.</p>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="server">
+                  Server URL
+                </label>
+                <input
+                  id="server"
+                  className="control"
+                  type="url"
+                  required
+                  placeholder="https://links.example.com"
+                  autoComplete="url"
+                  aria-describedby="server-hint"
+                  value={value.serverUrl}
+                  onChange={(event) => update('serverUrl', event.target.value)}
+                />
+                <p className="field-hint" id="server-hint">
+                  The base URL of your link-router server, without /api/v1.
+                </p>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="api-key">
+                  Device API key
+                </label>
+                <div className="input-row">
+                  <input
+                    id="api-key"
+                    className="control font-mono"
+                    type={showKey ? 'text' : 'password'}
+                    required
+                    placeholder="lr_…"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-describedby="key-hint"
+                    value={value.apiKey}
+                    onChange={(event) => update('apiKey', event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary w-16"
+                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                    onClick={() => setShowKey(!showKey)}
+                  >
+                    {showKey ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                <p className="field-hint" id="key-hint">
+                  Create one per browser under Device API keys in your server’s Settings.
+                </p>
+              </div>
+            </section>
+            {account && (
+              <section className="panel-section" aria-live="polite" aria-labelledby="account-heading">
+                <div className="account">
+                  <span className="state-mark" data-tone="success">
+                    <Icon name="check" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 id="account-heading" className="account-name">
+                      Connected as {account.user.name || account.user.email || 'your account'}
+                    </h2>
+                    <p className="note-text">
+                      {account.destinations.length
+                        ? `${account.destinations.length} destination${account.destinations.length === 1 ? '' : 's'} available`
+                        : 'No destinations yet. Add one in your server’s Settings.'}
+                    </p>
+                  </div>
+                </div>
+                {account.destinations.length > 0 && (
+                  <>
+                    <ul className="destination-list" aria-label="Destinations">
+                      {account.destinations.map((d) => (
+                        <li key={d.id}>
+                          <span className="name">{d.name}</span>
+                          <span className="pill">{d.isDefault ? 'Server default' : 'Notion'}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="field">
+                      <label className="field-label" htmlFor="default-destination">
+                        Default in this browser
+                      </label>
+                      <select
+                        id="default-destination"
+                        className="control"
+                        value={value.defaultDestinationId}
+                        onChange={(event) => update('defaultDestinationId', event.target.value)}
+                      >
+                        <option value="">Follow server default</option>
+                        {account.destinations.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                            {d.isDefault ? ' (server default)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+            <div className="panel-footer">
+              {error && (
+                <p role="alert" className="alert alert-danger">
+                  <Icon name="alert" />
+                  <span>{error}</span>
+                </p>
+              )}
+              {message && (
+                <p role="status" className="alert alert-success">
+                  <Icon name="check" />
+                  <span>{message}</span>
+                </p>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={() => void connect(false)}>
+                {busy === 'test' ? 'Testing…' : 'Test connection'}
+              </button>
+              <button type="submit" className="btn btn-primary">
+                {busy === 'save' ? 'Saving…' : 'Save settings'}
               </button>
             </div>
-            <p className="hint">Stored locally in this browser. Sent only to your server.</p>
+          </fieldset>
+        </form>
+        <section className="panel" aria-labelledby="keys-heading">
+          <div className="panel-section">
+            <div className="panel-heading">
+              <h2 id="keys-heading">Keyboard shortcuts</h2>
+              <p>Change the open shortcut at chrome://extensions/shortcuts.</p>
+            </div>
+            <ul className="shortcut-list">
+              <li>
+                Open link-router on the current page
+                <span>
+                  <kbd>Alt</kbd>
+                  <kbd>Shift</kbd>
+                  <kbd>S</kbd>
+                </span>
+              </li>
+              <li>
+                Save link
+                <span>
+                  <kbd>{mod}</kbd>
+                  <kbd>↵</kbd>
+                </span>
+              </li>
+              <li>
+                Save link and close its tab
+                <span>
+                  <kbd>{mod}</kbd>
+                  <kbd>⇧</kbd>
+                  <kbd>↵</kbd>
+                </span>
+              </li>
+            </ul>
           </div>
-          <button type="button" className="secondary" onClick={() => void connect(false)}>
-            {busy ? 'Connecting…' : 'Test connection'}
-          </button>
-          {account && (
-            <section className="connection" aria-live="polite">
-              <p className="font-semibold">
-                Connected as {account.user.name || account.user.email || 'your account'}
-              </p>
-              <p className="muted text-sm mt-1">
-                {account.destinations.length
-                  ? `${account.destinations.length} destination${account.destinations.length === 1 ? '' : 's'} available`
-                  : 'No destinations yet. Add one on your server’s dashboard.'}
-              </p>
-              {account.destinations.length > 0 && (
-                <>
-                  <label htmlFor="default-destination" className="mt-4">
-                    Default destination
-                  </label>
-                  <select
-                    id="default-destination"
-                    value={value.defaultDestinationId}
-                    onChange={(event) => update('defaultDestinationId', event.target.value)}
-                  >
-                    <option value="">Follow server default</option>
-                    {account.destinations.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                        {d.isDefault ? ' (server default)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <ul className="destination-list">
-                    {account.destinations.map((d) => (
-                      <li key={d.id}>
-                        {d.name} <span className="muted">· Notion{d.isDefault ? ' · default' : ''}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </section>
-          )}
-          <button type="submit" className="primary">
-            {busy ? 'Connecting…' : 'Save settings'}
-          </button>
-        </fieldset>
-        {error && (
-          <p role="alert" className="error mt-4">
-            {error}
-          </p>
-        )}
-        {message && (
-          <p role="status" className="notice mt-4">
-            {message}
-          </p>
-        )}
-      </form>
-      <p className="muted text-sm mt-6">
-        Tip: press <kbd>Alt + Shift + S</kbd> on a page to open link-router.
-      </p>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }

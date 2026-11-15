@@ -36,7 +36,7 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
    The placeholder D1 id works for local development; no Cloudflare login is needed for local D1. Wrangler stores local state under `apps/server/.wrangler/`.
 
 7. Visit `http://localhost:8787/auth/dev`. This calls Notion `/v1/users/me`, creates a development account and encrypted connection, and starts a session. Without a real, valid token it will fail; a successful local boot alone does not verify Notion delivery. Dev identities use `dev:<bot id>` and are intentionally separate from production OAuth identities. When Notion omits the workspace id from its bot response, the bot id also identifies the local development connection.
-8. On the dashboard, add a destination, review its automatically selected property mapping, and create a device API key. Copy the key immediately; only its SHA-256 hash is stored. Use separate keys for browsers and Shortcuts.
+8. On the Settings page (`/app/settings`), add a destination, review its automatically selected property mapping, and create a device API key. Copy the key immediately; only its SHA-256 hash is stored. Use separate keys for browsers and Shortcuts.
 9. Test the API with that key (substitute locally; do not commit it):
 
    ```sh
@@ -47,7 +47,7 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
      --data '{"url":"https://example.com","tags":["Reading"],"source":"api"}'
    ```
 
-   `/app/captures` shows the latest 50 captures and delivery errors. Re-saving an existing URL in the same destination returns the page with `duplicate: true` if it still exists. A failed delivery returns an API error with a `captureId` field; the capture and its error are listed in `/app/captures`. There is no automatic delivery retry/cron in v1.
+   `/app` (Captures) shows the latest 50 captures and delivery errors. Re-saving an existing URL in the same destination returns the page with `duplicate: true` if it still exists. A failed delivery returns an API error with a `captureId` field; the capture and its error are listed in `/app`. There is no automatic delivery retry/cron in v1.
 
 Public pages and unauthenticated API behavior can be tested without a Notion token:
 
@@ -69,7 +69,7 @@ Expect HTML 200, HTML 200, and JSON 401 respectively. Stop Wrangler with Ctrl+C.
    ```
 
 2. Copy the returned database UUID to `d1_databases[0].database_id` in `apps/server/wrangler.jsonc`, replacing the all-zero placeholder. The binding stays `DB`. Keep `migrations_dir: migrations`.
-3. Set `PUBLIC_URL` in `wrangler.jsonc` to your final `https://link-router.<your-subdomain>.workers.dev` address (no trailing slash). Set `GITHUB_URL` to your actual repository/contact URL; this checkout has no Git remote and currently uses `https://github.com/floydnant`. Its footer link is used by privacy and terms pages. Set `ALLOW_DEV_LOGIN` to `"false"` and leave it disabled in production. Local `.dev.vars` overrides are not production configuration.
+3. Set `PUBLIC_URL` in `wrangler.jsonc` to your final `https://link-router.<your-subdomain>.workers.dev` address (no trailing slash). Set `GITHUB_URL` to your actual repository/contact URL; this repository uses `https://github.com/floydnant/link-router`. Its footer link is used by privacy and terms pages. Set `ALLOW_DEV_LOGIN` to `"false"` and leave it disabled in production. Local `.dev.vars` overrides are not production configuration.
 4. Create a fresh encryption key as above and save it as a Worker secret using the interactive prompt:
 
    ```sh
@@ -115,7 +115,7 @@ Do not upload `DEV_NOTION_TOKEN` in production. If you previously did so, remove
 5. Visit the Worker, choose Connect Notion, authorize a workspace and select/share the databases you want available. The callback identifies users by Notion's owner user id, encrypts access/refresh tokens, and creates a 30-day web session. Connecting another workspace under the same Notion identity adds a connection. Reconnecting a workspace updates its tokens.
 6. Add a destination from the discovered **data sources**, review the mapping, and create a device key. If no sources appear, check the database's Notion connections and the integration's content permissions. Notion API requests use `Notion-Version: 2026-03-11`, data-source search/schema endpoints, and a `data_source_id` page parent.
 
-On a Notion 401, the server tries one refresh, stores the new access token (and the new refresh token, if Notion rotated it), and retries once. A persistent failure marks the connection as needing reauthorization; reconnect through the dashboard. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
+On a Notion 401, the server tries one refresh, stores the new access token (and the new refresh token, if Notion rotated it), and retries once. A persistent failure marks the connection as needing reauthorization; reconnect through Settings. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
 
 ## 4. Validation and operational notes
 

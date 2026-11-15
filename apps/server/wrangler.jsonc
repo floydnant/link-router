@@ -7,7 +7,7 @@
   "vars": {
     "PUBLIC_URL": "https://link-router.link-router-server.workers.dev",
     "NOTION_CLIENT_ID": "",
-    "GITHUB_URL": "https://github.com/floydnant",
+    "GITHUB_URL": "https://github.com/floydnant/link-router",
     "ALLOW_DEV_LOGIN": "false",
   },
   "d1_databases": [

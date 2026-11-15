@@ -1,5 +1,6 @@
-import { useId, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { KeyboardEvent, Ref } from 'react';
+import { Icon } from './Icon';
 import { cleanTag, matchTags, normalizeTags } from '../lib/tags';
 import type { TagOption } from '../lib/tags';
 
@@ -10,12 +11,25 @@ interface Props {
   onPendingChange?: (value: string) => void;
   disabled?: boolean;
   loading?: boolean;
+  warning?: string;
+  inputRef?: Ref<HTMLInputElement>;
 }
 
-export function TagPicker({ options, value, onChange, onPendingChange, disabled, loading }: Props) {
+export function TagPicker({
+  options,
+  value,
+  onChange,
+  onPendingChange,
+  disabled,
+  loading,
+  warning,
+  inputRef,
+}: Props) {
   const id = useId();
   const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState(false);
+  // Suggestions open while typing or browsing with arrow keys, never just on focus.
+  const [open, setOpen] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
   const [active, setActive] = useState(0);
   const matches = matchTags(query, options, value).slice(0, 8);
   const cleaned = cleanTag(query);
@@ -25,42 +39,62 @@ export function TagPicker({ options, value, onChange, onPendingChange, disabled,
     !value.some((name) => name.toLowerCase() === cleaned.toLowerCase());
   const choices = [...matches, ...(canCreate ? [{ name: cleaned, create: true }] : [])];
   const index = Math.min(active, Math.max(0, choices.length - 1));
-  const expanded = focused && choices.length > 0;
+  const expanded = open && choices.length > 0;
+  useEffect(() => {
+    if (expanded) listRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [expanded]);
 
   function commit(name: string) {
     onChange(normalizeTags([...value, name], options));
     setQuery('');
     onPendingChange?.('');
     setActive(0);
+    setOpen(false);
   }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      setFocused(true);
-      setActive(
-        choices.length ? (index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length : 0,
-      );
-    } else if (event.key === 'Enter' || event.key === ',') {
+      if (!expanded) {
+        setOpen(true);
+        setActive(0);
+      } else if (choices.length) {
+        setActive((index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length);
+      }
+    } else if (event.key === ',') {
       event.preventDefault();
-      if (event.key === ',') {
-        if (cleaned) commit(cleaned);
-      } else if (choices[index]) commit(choices[index].name);
-      else if (cleaned) commit(cleaned);
+      if (cleaned) commit(cleaned);
+    } else if (event.key === 'Enter' && (cleaned || expanded)) {
+      // Enter picks a tag while there is one to pick; otherwise it falls through and saves.
+      event.preventDefault();
+      if (expanded && choices[index]) commit(choices[index].name);
+      else commit(cleaned);
     } else if (event.key === 'Backspace' && !query && value.length) {
       event.preventDefault();
       onChange(value.slice(0, -1));
-    } else if (event.key === 'Escape') {
+    } else if (event.key === 'Escape' && expanded) {
       event.preventDefault();
-      setFocused(false);
+      setOpen(false);
     }
   }
   return (
-    <div className="tag-picker">
-      <label htmlFor={id}>
-        Tags <span className="muted font-normal">{loading ? 'Refreshing…' : 'optional'}</span>
+    <div className="tag-picker field">
+      <label className="field-label" htmlFor={id}>
+        <span>
+          Tags <span className="optional">optional</span>
+        </span>
+        {loading && <span className="optional">Refreshing…</span>}
       </label>
-      <div className="tag-field">
+      <div
+        className="tag-field control"
+        onMouseDown={(event) => {
+          // Clicking the empty area of the field focuses the text input.
+          if (event.target === event.currentTarget) {
+            event.preventDefault();
+            event.currentTarget.querySelector('input')?.focus();
+          }
+        }}
+      >
         {value.map((name) => {
           const color =
             options.find((option) => option.name.toLowerCase() === name.toLowerCase())?.color ?? 'default';
@@ -73,13 +107,14 @@ export function TagPicker({ options, value, onChange, onPendingChange, disabled,
                 disabled={disabled}
                 onClick={() => onChange(value.filter((tag) => tag !== name))}
               >
-                ×
+                <Icon name="x" size={12} />
               </button>
             </span>
           );
         })}
         <input
           id={id}
+          ref={inputRef}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={expanded}
@@ -89,9 +124,8 @@ export function TagPicker({ options, value, onChange, onPendingChange, disabled,
           placeholder={value.length ? 'Add another…' : 'Find or create a tag…'}
           value={query}
           disabled={disabled}
-          onFocus={() => setFocused(true)}
           onBlur={() => {
-            setFocused(false);
+            setOpen(false);
             if (cleaned) commit(cleaned);
           }}
           onKeyDown={onKeyDown}
@@ -108,12 +142,18 @@ export function TagPicker({ options, value, onChange, onPendingChange, disabled,
               onPendingChange?.(input);
             }
             setActive(0);
-            setFocused(true);
+            setOpen(Boolean(input.trim()));
           }}
         />
       </div>
       {expanded && (
-        <ul id={`${id}-list`} role="listbox" aria-label="Tag suggestions" className="suggestions">
+        <ul
+          ref={listRef}
+          id={`${id}-list`}
+          role="listbox"
+          aria-label="Tag suggestions"
+          className="suggestions"
+        >
           {choices.map((choice, i) => (
             <li
               key={choice.name}
@@ -127,7 +167,10 @@ export function TagPicker({ options, value, onChange, onPendingChange, disabled,
             >
               {'create' in choice ? (
                 <>
-                  Create “{choice.name}” <span className="muted">↵</span>
+                  <span className="min-w-0 break-words">
+                    Create <strong>{choice.name}</strong>
+                  </span>
+                  <kbd>↵</kbd>
                 </>
               ) : (
                 <span className="chip" data-color={'color' in choice ? choice.color : 'default'}>
@@ -137,6 +180,11 @@ export function TagPicker({ options, value, onChange, onPendingChange, disabled,
             </li>
           ))}
         </ul>
+      )}
+      {warning && (
+        <p className="field-hint" role="status">
+          {warning}
+        </p>
       )}
     </div>
   );

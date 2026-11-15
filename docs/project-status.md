@@ -32,9 +32,9 @@ Unrelated destination properties, including Done, remain untouched.
   encrypted token; the local development login route was not exposed publicly.
 - Public Notion OAuth code exists, but client credentials are unconfigured. The
   landing page's Connect Notion button is not a working public signup path.
-- Support/contact links currently use https://github.com/floydnant.
-- This checkout has no Git remote. The accepted POC is checkpointed in Git with
-  its code, client artifacts and handoff docs. Inspect `git status` for subsequent
+- Source and support: https://github.com/floydnant/link-router.
+- The accepted POC and later UI work are committed in Git with the code, client
+  artifacts and handoff docs. Inspect `git status` for subsequent
   changes and verify deployment state before changing the live service.
 
 Ignored local files include `.secrets/production.json` (encryption-key backup),
@@ -54,7 +54,7 @@ will not appear automatically on another checkout or machine.
 - Earlier live checks verified an actual Notion delivery, duplicate detection,
   top-image/paragraph block order, no page cover, and authenticated API behavior.
 - Signed installers are in `apps/shortcuts`. The latest full-HTML build was signed
-  successfully on `floydcode`; signing and unit checks are not proof that this exact
+  successfully on a second Mac; signing and unit checks are not proof that this exact
   generated revision was run on every device. Do not overstate that boundary.
 
 ## Important limitations and troubleshooting
@@ -77,7 +77,7 @@ will not appear automatically on another checkout or machine.
 - A failed device-side Get Contents of URL can stop the preview Shortcut before
   capture. The URL-only Shortcut is available as a simpler fallback.
 - The local Mac kills `/usr/bin/shortcuts` even for `--help`. Signing works on
-  `floydcode@floydcode.local`; there is no developer-certificate prerequisite for
+  a second, already authorized Mac; there is no developer-certificate prerequisite for
   `--mode anyone`. Temporary remote build paths are not durable project state.
 - Rebuild/reload the unpacked extension after code changes. Re-import updated
   Shortcuts and replace/remove the old copy if import does not update it.

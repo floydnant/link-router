@@ -1,5 +1,5 @@
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
-import { MAX_HTML_BYTES } from '@link-router/shared';
+import { MAX_HTML_BYTES, shortTitle } from '@link-router/shared';
 import { extractMetadata } from './extract';
 import { oembedUrl } from './providers';
 import { httpUrl } from '../url';
@@ -124,7 +124,12 @@ export async function resolveMetadata(
     title: url.hostname + (url.pathname === '/' ? '' : url.pathname),
     favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=128`,
   };
-  const result = mergeMetadata(fallback, fetched, client, request.title ? { title: request.title } : {});
+  const page = mergeMetadata(fallback, fetched, client);
+  const result = mergeMetadata(page, request.title ? { title: request.title } : {});
+  // Keep the page's full title; a preview already carries it, otherwise this is it.
+  result.originalTitle = page.originalTitle ?? page.title;
+  // An edited title is kept as typed; extracted ones (often whole captions) are shortened.
+  if (!request.title && result.title) result.title = shortTitle(result.title);
   for (const field of ['image', 'favicon', 'canonicalUrl'] as const) {
     if (result[field] && !httpUrl(result[field])) delete result[field];
   }

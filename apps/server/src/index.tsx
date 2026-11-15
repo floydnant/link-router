@@ -19,10 +19,16 @@ app.notFound((c) =>
   c.req.path.startsWith('/api/')
     ? c.json(errorBody('not_found', 'API route not found.'), 404)
     : c.html(
-        <Layout githubUrl={c.env.GITHUB_URL} title="Page not found">
-          <p>
-            <a href="/">Return home</a>
-          </p>
+        <Layout
+          githubUrl={c.env.GITHUB_URL}
+          title="Page not found"
+          intro="This page doesn’t exist or has moved."
+        >
+          <div class="actions">
+            <a class="btn" href="/">
+              Return home
+            </a>
+          </div>
         </Layout>,
         404,
       ),
@@ -48,10 +54,16 @@ app.onError((error, c) => {
   }
   return c.html(
     <Layout githubUrl={c.env.GITHUB_URL} title="Unable to complete this request">
-      <section>
-        <p class="error">{message}</p>
-        <a href="/app">Return to dashboard</a>
-      </section>
+      <div class="stack">
+        <p class="alert alert-danger" role="alert">
+          {message}
+        </p>
+        <div class="actions">
+          <a class="btn" href="/app">
+            Return to link-router
+          </a>
+        </div>
+      </div>
     </Layout>,
     status,
   );

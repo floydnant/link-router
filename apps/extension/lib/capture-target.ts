@@ -1,4 +1,5 @@
 import type { ClientMetadata } from '@link-router/shared';
+import { shortTitle } from '@link-router/shared';
 
 interface Tab {
   id?: number;
@@ -56,7 +57,7 @@ export async function loadCaptureTarget(
   return {
     url,
     sourceTabId,
-    title: metadata.title ?? page.title ?? target.hostname + target.pathname,
+    title: metadata.title ?? shortTitle(page.title ?? target.hostname + target.pathname),
     html: page.html,
     metadata,
     warning,

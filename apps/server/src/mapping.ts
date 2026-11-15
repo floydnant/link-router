@@ -15,6 +15,7 @@ export interface DataSource {
 }
 export const ALLOWED_TYPES = {
   title: ['title'],
+  originalTitle: ['rich_text'],
   url: ['url'],
   tags: ['multi_select'],
   description: ['rich_text'],
@@ -25,6 +26,7 @@ export const ALLOWED_TYPES = {
 export type Field = keyof typeof ALLOWED_TYPES;
 export type Mapping = Record<Field, string | null>;
 const preferences: Partial<Record<Field, RegExp>> = {
+  originalTitle: /original|full title/i,
   url: /url|link/i,
   tags: /^(tags?|labels?)$/i,
   description: /desc|summary|excerpt/i,
@@ -51,9 +53,13 @@ export function autoMap(schema: DataSource): Mapping {
   return mapping;
 }
 export function validMapping(mapping: Mapping, schema: DataSource): Mapping {
+  // A field added after the destination was saved has no entry yet (a skipped field is
+  // null): map it the way a new destination would, unless that property is taken.
+  const auto = autoMap(schema);
+  const used = new Set(Object.values(mapping).filter(Boolean));
   return Object.fromEntries(
     (Object.keys(ALLOWED_TYPES) as Field[]).map((field) => {
-      const name = mapping[field];
+      const name = field in mapping ? mapping[field] : used.has(auto[field] ?? '') ? null : auto[field];
       return [field, name && schema.properties[name] && allows(field, schema.properties[name]) ? name : null];
     }),
   ) as Mapping;
@@ -90,6 +96,7 @@ export function buildPagePayload(
   const fields = validMapping(mapping, schema);
   const values = {
     title: meta.title ?? request.url,
+    originalTitle: meta.originalTitle ?? meta.title,
     url: notionUrl(request.url),
     description: meta.description,
     site: siteName(request.url, meta),

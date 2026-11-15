@@ -8,7 +8,8 @@ instructions to begin more development. Follow the current user request.
 
 Inspect `git status` first and preserve any subsequent local changes. The accepted
 POC is checkpointed in Git; do not assume future deployments and commits remain
-in sync without checking. This checkout currently has no configured Git remote.
+in sync without checking. The repository is published at
+https://github.com/floydnant/link-router.
 
 ## Working conventions
 
@@ -93,7 +94,7 @@ unit tests and documentation upkeep do not require either.
 by hand or rename unsigned files to make them appear installable.
 
 The local Mac's `/usr/bin/shortcuts` has been killed even for `--help`. Signing
-worked on `floydcode@floydcode.local`. Use the already authorized/linked machine
+worked on a second, already authorized Mac. Use the already authorized/linked machine
 when available; do not assume its temporary build directory persists. Transfer
 only the credential-free generator/sources and return the signed installers.
 No developer certificate was needed for `--mode anyone`.

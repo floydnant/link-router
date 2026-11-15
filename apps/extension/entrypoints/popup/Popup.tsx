@@ -10,6 +10,7 @@ import { loadCaptureTarget } from '../../lib/capture-target';
 import { normalizeTags } from '../../lib/tags';
 import type { TagOption } from '../../lib/tags';
 import { TagPicker } from '../../components/TagPicker';
+import { Icon } from '../../components/Icon';
 
 export function Popup() {
   const [config, setConfig] = useState<Settings>();
@@ -35,8 +36,14 @@ export function Popup() {
   const [closeWarning, setCloseWarning] = useState('');
   const [sourceTabId, setSourceTabId] = useState<number>();
   const [attempt, setAttempt] = useState(0);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [faviconFailed, setFaviconFailed] = useState(false);
+  const [imageFit, setImageFit] = useState<'cover' | 'contain'>('cover');
   const inFlight = useRef(false);
-  const titleRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +87,8 @@ export function Popup() {
         setUrl(tabData.url);
         setTitle(tabData.title);
         setMetadata(tabData.metadata);
+        setImageFailed(false);
+        setFaviconFailed(false);
         setHtml(tabData.html);
         setPreviewWarning(tabData.warning);
       } catch (cause) {
@@ -120,13 +129,45 @@ export function Popup() {
   }, [config, destination]);
 
   useEffect(() => {
-    if (!loading) titleRef.current?.focus();
+    // Tags are what usually gets edited; the title only when the page has none.
+    if (loading) return;
+    (titleRef.current?.value.trim() ? tagInputRef.current : titleRef.current)?.focus({ preventScroll: true });
   }, [loading]);
+  useEffect(() => {
+    // A failed save reports below the fold on long forms; keep it clear of the sticky footer.
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
+  useEffect(() => {
+    if (!noteOpen) return;
+    noteRef.current?.focus({ preventScroll: true });
+    noteRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [noteOpen]);
   useEffect(() => {
     if (!result || hovered || closeWarning) return;
     const timer = setTimeout(() => window.close(), 1_500);
     return () => clearTimeout(timer);
   }, [result, hovered, closeWarning]);
+
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    // Listen on the document so Enter works wherever focus is, including nowhere.
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Enter' || event.isComposing || event.altKey || event.defaultPrevented) return;
+      const modified = event.metaKey || event.ctrlKey;
+      // Plain Enter keeps its meaning in the note, on buttons and links, and in a select.
+      if (
+        !modified &&
+        (event.shiftKey ||
+          (event.target instanceof Element && event.target.closest('#note, button, a, select')))
+      )
+        return;
+      event.preventDefault();
+      void saveRef.current(modified && event.shiftKey);
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   async function save(closeTab = false) {
     if (!config || !url || !destination || inFlight.current || result || loading) return;
@@ -177,80 +218,108 @@ export function Popup() {
   const openOptions = () => {
     void browser.runtime.openOptionsPage();
   };
-  let site = metadata.siteName;
+  const mod = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl';
+  let domain = '';
+  let path = '';
   try {
-    site ||= new URL(url).hostname.replace(/^www\./, '');
+    const parsed = new URL(url);
+    domain = parsed.hostname.replace(/^www\./, '');
+    path = parsed.pathname === '/' ? '' : parsed.pathname;
   } catch {
     /* No active tab. */
   }
-  return (
-    <main
-      className="popup p-5"
-      onKeyDown={(event) => {
-        if (
-          !event.nativeEvent.isComposing &&
-          !event.altKey &&
-          (event.metaKey || event.ctrlKey) &&
-          event.key === 'Enter'
-        ) {
-          event.preventDefault();
-          void save(event.shiftKey);
-        }
-      }}
-    >
-      <header className="flex items-center justify-between mb-5">
-        <div className="brand">
-          <span className="brand-icon">↗</span>link-router
-        </div>
-        <button className="icon-button" title="Options" aria-label="Open options" onClick={openOptions}>
-          ⚙
-        </button>
-      </header>
-      {loading ? (
-        <p role="status" className="muted py-8 text-center">
+  // Name the site once: a declared site name is followed by the URL, a bare domain by its path.
+  const site = metadata.siteName || domain;
+  const siteDetail = metadata.siteName ? domain + path : path;
+  const destinationName = destinations.find((d) => d.id === destination)?.name;
+
+  let content;
+  if (loading) {
+    content = (
+      <div className="popup-body" aria-busy="true">
+        <p role="status" className="sr-only">
           Getting this page ready…
         </p>
-      ) : config && !isConfigured(config) ? (
-        <section className="empty-state">
-          <h1>A home for your links.</h1>
-          <p>Connect your link-router server to save pages to Notion with tags and notes.</p>
-          <button className="primary w-full" onClick={openOptions}>
-            Set up link-router
-          </button>
+        <div className="skeleton" style={{ height: 92 }} />
+        <div className="skeleton" style={{ height: 14, width: 64 }} />
+        <div className="skeleton" style={{ height: 36 }} />
+        <div className="skeleton" style={{ height: 14, width: 64 }} />
+        <div className="skeleton" style={{ height: 36 }} />
+      </div>
+    );
+  } else if (config && !isConfigured(config)) {
+    content = (
+      <div className="popup-body">
+        <section className="state">
+          <div className="state-mark">
+            <Icon name="arrow" size={20} />
+          </div>
+          <h1>Connect link-router</h1>
+          <p>Add your server URL and a device API key to save pages to Notion with tags and notes.</p>
+          <div className="state-actions">
+            <button className="btn btn-primary btn-lg btn-block" onClick={openOptions}>
+              Set up link-router
+            </button>
+          </div>
         </section>
-      ) : result ? (
-        <section className="success" role="status">
-          <div className="success-mark">✓</div>
+      </div>
+    );
+  } else if (result) {
+    content = (
+      <div className="popup-body">
+        <section className="state" role="status">
+          <div className="state-mark" data-tone="success">
+            <Icon name="check" size={22} />
+          </div>
           <h1>{result.duplicate ? 'Already saved' : 'Link saved'}</h1>
           <p>
             {result.duplicate ? 'This link is already in' : 'Sent to'}{' '}
             <strong>{result.destination.name}</strong>.
           </p>
-          {result.pageUrl && (
-            <a
-              className="primary block text-center"
-              href={result.pageUrl}
-              target="_blank"
-              rel="noreferrer"
-              onMouseEnter={() => setHovered(true)}
-              onMouseLeave={() => setHovered(false)}
-              onFocus={() => setHovered(true)}
-              onBlur={() => setHovered(false)}
-            >
-              Open in Notion ↗
-            </a>
-          )}
           {closeWarning && (
-            <p role="alert" className="muted text-sm mt-2">
-              {closeWarning}
+            <p role="alert" className="alert alert-warning">
+              <Icon name="alert" />
+              <span>{closeWarning}</span>
             </p>
           )}
-          <button className="secondary w-full mt-2" onClick={() => window.close()}>
-            Done
-          </button>
+          <div className={`state-actions${result.pageUrl ? ' two-up' : ''}`}>
+            {result.pageUrl && (
+              <a
+                className="btn btn-primary btn-lg"
+                href={result.pageUrl}
+                target="_blank"
+                rel="noreferrer"
+                onMouseEnter={() => setHovered(true)}
+                onMouseLeave={() => setHovered(false)}
+                onFocus={() => setHovered(true)}
+                onBlur={() => setHovered(false)}
+              >
+                Open in Notion <Icon name="external" size={14} />
+              </a>
+            )}
+            <button className="btn btn-secondary btn-lg" onClick={() => window.close()}>
+              Done
+            </button>
+          </div>
+          {!closeWarning && (
+            // Restarted on each un-hover to mirror the auto-close timer.
+            <div
+              key={String(hovered)}
+              className="autoclose"
+              data-paused={hovered || undefined}
+              aria-hidden="true"
+            />
+          )}
         </section>
-      ) : !url || !destinations.length ? (
-        <section className="empty-state">
+      </div>
+    );
+  } else if (!url || !destinations.length) {
+    content = (
+      <div className="popup-body">
+        <section className="state">
+          <div className="state-mark" data-tone={error ? 'danger' : undefined}>
+            <Icon name={error ? 'alert' : destinations.length ? 'globe' : 'plus'} size={20} />
+          </div>
           <h1>
             {error
               ? 'Couldn’t load your account'
@@ -264,108 +333,148 @@ export function Popup() {
                 ? 'Add a Notion destination on your server, then try again.'
                 : 'Open a page and try again.')}
           </p>
-          <button className="primary w-full" onClick={() => setAttempt((n) => n + 1)}>
-            Retry
-          </button>
-          <button className="secondary w-full mt-2" onClick={openOptions}>
-            Open options
-          </button>
-        </section>
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <div className="site mb-4">
-            {metadata.favicon && (
-              <img
-                src={metadata.favicon}
-                alt=""
-                width="20"
-                height="20"
-                referrerPolicy="no-referrer"
-                onError={(event) => {
-                  event.currentTarget.style.display = 'none';
-                }}
-              />
-            )}
-            <span className="truncate">{site || 'Current page'}</span>
+          <div className="state-actions">
+            <button className="btn btn-primary btn-lg btn-block" onClick={() => setAttempt((n) => n + 1)}>
+              Retry
+            </button>
+            <button className="btn btn-ghost btn-block" onClick={openOptions}>
+              Open options
+            </button>
           </div>
-          {metadata.image && (
-            <img
-              src={metadata.image}
-              alt="Page preview"
-              referrerPolicy="no-referrer"
-              className="mb-4 w-full rounded-lg"
-              style={{ maxHeight: 180, objectFit: 'cover' }}
-              onError={(event) => {
-                event.currentTarget.style.display = 'none';
-                setPreviewWarning('The preview image could not be loaded.');
-              }}
-            />
-          )}
-          {metadata.description && <p className="muted text-sm mb-4">{metadata.description}</p>}
+        </section>
+      </div>
+    );
+  } else {
+    content = (
+      <form
+        className="capture-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="popup-body">
+          <article className="preview" aria-label="Page preview">
+            {metadata.image && !imageFailed && (
+              <div className="preview-media" data-fit={imageFit}>
+                <img
+                  src={metadata.image}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onLoad={({ currentTarget: image }) =>
+                    // Product shots are often portrait or square; show them whole.
+                    setImageFit(image.naturalWidth < image.naturalHeight * 1.3 ? 'contain' : 'cover')
+                  }
+                  onError={() => {
+                    setImageFailed(true);
+                    setPreviewWarning('The preview image could not be loaded.');
+                  }}
+                />
+              </div>
+            )}
+            <div className="preview-meta">
+              <div className="site">
+                <span className="site-icon">
+                  {metadata.favicon && !faviconFailed ? (
+                    <img
+                      src={metadata.favicon}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      onError={() => setFaviconFailed(true)}
+                    />
+                  ) : (
+                    <Icon name="globe" size={12} />
+                  )}
+                </span>
+                <span className="site-name">{site || 'Current page'}</span>
+                {siteDetail && (
+                  <span className="site-url" title={url}>
+                    {siteDetail}
+                  </span>
+                )}
+              </div>
+              {metadata.description && <p className="preview-description">{metadata.description}</p>}
+            </div>
+          </article>
           {previewWarning && (
-            <p role="status" className="muted text-xs mb-4">
+            <p role="status" className="note-text -mt-2">
               {previewWarning}
             </p>
           )}
-          <label htmlFor="title">Title</label>
-          <input
-            id="title"
-            ref={titleRef}
-            className="title-input mb-4"
-            value={title}
-            disabled={saving}
-            placeholder="Untitled link"
-            title={title}
-            style={{ fieldSizing: 'content' }}
-            onChange={(event) => setTitle(event.target.value)}
-          />
+          <div className="field">
+            <label className="field-label" htmlFor="title">
+              Title
+            </label>
+            <textarea
+              id="title"
+              ref={titleRef}
+              className="control title-input"
+              rows={1}
+              value={title}
+              disabled={saving}
+              placeholder="Untitled link"
+              // A title is one line; Enter saves via the document key handler.
+              onChange={(event) => setTitle(event.target.value.replace(/\s*\n\s*/g, ' '))}
+            />
+          </div>
           <TagPicker
             options={options}
             value={tags}
             onChange={setTags}
             onPendingChange={setPendingTag}
+            inputRef={tagInputRef}
             disabled={saving}
             loading={refreshingTags}
+            warning={tagWarning}
           />
-          {tagWarning && (
-            <p className="muted text-xs mt-2" role="status">
-              {tagWarning}
-            </p>
-          )}
-          <div className="my-4">
-            <button
-              type="button"
-              className="text-button"
-              aria-expanded={noteOpen}
-              aria-controls="note"
-              disabled={saving}
-              onClick={() => setNoteOpen(!noteOpen)}
-            >
-              {noteOpen ? '− Note' : '+ Add note'}
-            </button>
-            {noteOpen && (
+          {noteOpen ? (
+            <div className="field">
+              <div className="field-label">
+                <label htmlFor="note">Note</label>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm -my-1 -mr-2"
+                  aria-controls="note"
+                  disabled={saving}
+                  onClick={() => {
+                    setNoteOpen(false);
+                    setNote('');
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
               <textarea
                 id="note"
-                aria-label="Note"
-                className="mt-2"
+                className="control"
                 rows={3}
+                ref={noteRef}
                 placeholder="What makes this worth saving?"
                 value={note}
                 disabled={saving}
                 onChange={(event) => setNote(event.target.value)}
               />
-            )}
-          </div>
-          {destinations.length > 1 ? (
-            <div className="mb-4">
-              <label htmlFor="destination">Destination</label>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm note-toggle"
+              aria-expanded={false}
+              disabled={saving}
+              onClick={() => setNoteOpen(true)}
+            >
+              <Icon name="plus" size={14} />
+              Add note
+            </button>
+          )}
+          {destinations.length > 1 && (
+            <div className="field">
+              <label className="field-label" htmlFor="destination">
+                Destination
+              </label>
               <select
                 id="destination"
+                className="control"
                 value={destination}
                 disabled={saving}
                 onChange={(event) => setDestination(event.target.value)}
@@ -377,29 +486,57 @@ export function Popup() {
                 ))}
               </select>
             </div>
-          ) : (
-            <p className="muted text-xs mb-4">Saving to {destinations[0]?.name}</p>
           )}
           {error && (
-            <div role="alert" className="error mb-3">
-              {error}
+            <div role="alert" ref={errorRef} className="alert alert-danger">
+              <Icon name="alert" />
+              <span>{error}</span>
             </div>
           )}
-          <button
-            className="primary w-full flex items-center justify-between"
-            disabled={saving}
-            type="submit"
-          >
+        </div>
+        <footer className="popup-footer">
+          <button className="btn btn-primary btn-lg btn-block btn-split" disabled={saving} type="submit">
             <span>{saving ? 'Saving…' : error ? 'Retry save' : 'Save link'}</span>
-            <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ↵</kbd>
+            <kbd>{mod} ↵</kbd>
           </button>
-          {sourceTabId !== undefined && (
-            <p className="hint text-center">
-              <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ⇧ ↵</kbd> Save and close tab
-            </p>
-          )}
-        </form>
-      )}
+          <div className="footer-meta">
+            <span>
+              {destinations.length === 1 && (
+                <>
+                  To <strong>{destinationName}</strong>
+                </>
+              )}
+            </span>
+            {sourceTabId !== undefined && (
+              <span>
+                <kbd>{mod} ⇧ ↵</kbd> save and close tab
+              </span>
+            )}
+          </div>
+        </footer>
+      </form>
+    );
+  }
+
+  return (
+    <main className="popup">
+      <header className="popup-header">
+        <span className="brand">
+          <span className="brand-mark">
+            <Icon name="arrow" size={14} />
+          </span>
+          link-router
+        </span>
+        <button
+          className="btn btn-ghost btn-icon"
+          title="Options"
+          aria-label="Open options"
+          onClick={openOptions}
+        >
+          <Icon name="settings" />
+        </button>
+      </header>
+      {content}
     </main>
   );
 }

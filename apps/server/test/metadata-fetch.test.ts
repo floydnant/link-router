@@ -19,6 +19,23 @@ describe('best effort metadata fetch', () => {
     });
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('shortens a long extracted title but keeps an edited one as typed', async () => {
+    const caption = `Studio on Instagram: "${'A very long caption that keeps going '.repeat(5)}"`;
+    const html = `<title>${caption}</title><meta property="og:description" content="Post">`;
+    const url = 'https://www.instagram.com/p/abc/';
+    const extracted = await resolveMetadata({ url, html }, vi.fn<typeof fetch>());
+    expect(extracted.title).toMatch(/^Studio on Instagram: .A very long caption.*caption…$/);
+    expect(extracted.title!.length).toBeLessThanOrEqual(80);
+    expect(extracted.originalTitle).toMatch(/^Studio on Instagram: .A very long caption.*going .$/);
+    const edited = await resolveMetadata({ url, html, title: caption }, vi.fn<typeof fetch>());
+    expect(edited.title).toBe(caption);
+    // The extension sends the preview back; its full title survives the shortened one.
+    const resent = await resolveMetadata(
+      { url, html, title: 'Edited', metadata: extracted },
+      vi.fn<typeof fetch>(),
+    );
+    expect(resent).toMatchObject({ title: 'Edited', originalTitle: extracted.originalTitle });
+  });
   it('does not trust a challenge page fetched on the device either', async () => {
     const result = await resolveMetadata(
       { url: 'https://artist.bandcamp.com/album/record', html: '<title>Client Challenge</title>' },

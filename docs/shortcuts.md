@@ -90,7 +90,7 @@ python3 scripts/generate-shortcuts.py --sign
   on success. Replacing output directly caused misleading file-not-found errors.
 
 The local Mac's `/usr/bin/shortcuts` has been killed even for `--help`. Signing
-worked on `floydcode@floydcode.local`. When using that machine, copy only the
+worked on a second, already authorized Mac. When using that machine, copy only the
 credential-free generator, generate/sign there with an explicit `--out` directory,
 and copy all resulting `.shortcut` files back to `apps/shortcuts`. Do not depend on
 an old `/tmp` directory existing. See `AGENTS.md` for the variable-encoding pitfalls

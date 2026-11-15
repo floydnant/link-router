@@ -4,14 +4,31 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, Connection, Destination } from './types';
 import { id, now } from './types';
 import { AppError } from './errors';
-import { Layout } from './views';
+import { Layout, Panel, Icon, formatDate } from './views';
 import { sessionUser, startSession, endSession, saveConnection, cookieOptions, STATE_COOKIE } from './auth';
 import { exchangeToken, clientFor, NotionClient } from './notion';
-import { ALLOWED_TYPES, allows, autoMap } from './mapping';
+import { ALLOWED_TYPES, allows, autoMap, validMapping } from './mapping';
 import type { Mapping, Field } from './mapping';
 import { connectionFor, destinationFor, schemaFor } from './store';
 import { hash, newApiKey } from './crypto';
 export const web = new Hono<AppEnv>();
+const FIELD_LABELS: Partial<Record<Field, string>> = {
+  title: 'Title',
+  originalTitle: 'Original title',
+  url: 'URL',
+  tags: 'Tags',
+  description: 'Description',
+  site: 'Site',
+  type: 'Type',
+  source: 'Source',
+};
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
 web.use('*', bodyLimit({ maxSize: 128000, onError: (c) => c.text('Request body is too large.', 413) }));
 web.use('*', async (c, next) => {
   if (c.req.method === 'POST' && c.req.header('Origin') !== new URL(c.env.PUBLIC_URL).origin)
@@ -25,17 +42,26 @@ web.use('*', async (c, next) => {
 web.get('/', async (c) => {
   if (await sessionUser(c)) return c.redirect('/app');
   return c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Save a link. Keep the context.">
-      <section class="hero">
-        <span class="badge">Browser → Notion</span>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Save a link. Keep the context."
+      intro="A considered place for everything you want to come back to."
+      active="home"
+    >
+      <section class="hero" aria-label="Get started">
+        <span class="badge" data-tone="accent">
+          Browser and Shortcuts → Notion
+        </span>
         <h2>Your next great find belongs here.</h2>
         <p>Send links from your browser or Apple Shortcuts to Notion, with titles, images, tags and notes.</p>
         {c.env.NOTION_CLIENT_ID && c.env.NOTION_CLIENT_SECRET ? (
-          <a class="button" href="/auth/notion">
-            Connect Notion ↗
-          </a>
+          <div class="actions">
+            <a class="btn" href="/auth/notion">
+              Connect Notion <Icon name="external" size={14} />
+            </a>
+          </div>
         ) : (
-          <p class="badge">Private preview · Public signup is not available yet.</p>
+          <p class="alert alert-info">Private preview · Public signup is not available yet.</p>
         )}
         {c.env.ALLOW_DEV_LOGIN === 'true' && c.env.DEV_NOTION_TOKEN && (
           <p>
@@ -43,25 +69,21 @@ web.get('/', async (c) => {
           </p>
         )}
       </section>
-      <div class="feature-grid">
-        <section>
-          <span class="eyebrow">01 / Capture</span>
-          <h2>Keep the whole picture.</h2>
-          <p class="muted">
-            Save a page with its title, image and description from your browser or share sheet.
-          </p>
+      <div class="features">
+        <section class="feature">
+          <span class="step">01 · Capture</span>
+          <h3>Keep the whole picture.</h3>
+          <p>Save a page with its title, image and description from your browser or share sheet.</p>
         </section>
-        <section>
-          <span class="eyebrow">02 / Organize</span>
-          <h2>Make it yours.</h2>
-          <p class="muted">
-            Add tags, leave a thought and choose the right Notion destination before saving.
-          </p>
+        <section class="feature">
+          <span class="step">02 · Organize</span>
+          <h3>Make it yours.</h3>
+          <p>Add tags, leave a thought and choose the right Notion destination before saving.</p>
         </section>
-        <section>
-          <span class="eyebrow">03 / Revisit</span>
-          <h2>Find it in Notion.</h2>
-          <p class="muted">Your links arrive in your own workspace, ready for whatever comes next.</p>
+        <section class="feature">
+          <span class="step">03 · Revisit</span>
+          <h3>Find it in Notion.</h3>
+          <p>Your links arrive in your own workspace, ready for whatever comes next.</p>
         </section>
       </div>
     </Layout>,
@@ -69,40 +91,48 @@ web.get('/', async (c) => {
 });
 web.get('/privacy', (c) =>
   c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Privacy">
-      <section>
-        <p>
-          link-router stores your account details, captured URLs, notes, tags and metadata, delivery history,
-          and destination settings. Notion access and refresh tokens are encrypted at rest. Device API keys
-          are stored as hashes.
-        </p>
-        <p>
-          We send captured content to the Notion workspace you choose. To build previews, the server visits
-          submitted URLs and may query the page provider’s oEmbed service. Missing favicons use Google’s
-          favicon service, which receives the site hostname.
-        </p>
-        <p>
-          We do not sell your data. Contact the operator through the project’s GitHub repository to request
-          deletion of your account and stored data. Revoking a device key stops future access from that
-          device; deleting saved Notion pages is managed in Notion.
-        </p>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Privacy"
+      intro="What link-router stores and where it sends it."
+    >
+      <section class="panel">
+        <div class="panel-body prose">
+          <p>
+            link-router stores your account details, captured URLs, notes, tags and metadata, delivery
+            history, and destination settings. Notion access and refresh tokens are encrypted at rest. Device
+            API keys are stored as hashes.
+          </p>
+          <p>
+            We send captured content to the Notion workspace you choose. To build previews, the server visits
+            submitted URLs and may query the page provider’s oEmbed service. Missing favicons use Google’s
+            favicon service, which receives the site hostname.
+          </p>
+          <p>
+            We do not sell your data. Contact the operator through the project’s GitHub repository to request
+            deletion of your account and stored data. Revoking a device key stops future access from that
+            device; deleting saved Notion pages is managed in Notion.
+          </p>
+        </div>
       </section>
     </Layout>,
   ),
 );
 web.get('/terms', (c) =>
   c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Terms">
-      <section>
-        <p>
-          Use link-router only for content and Notion workspaces you are authorized to access. You control
-          which destinations and devices can save links.
-        </p>
-        <p>
-          The service is provided as is, without a guarantee of availability or preservation. Keep your own
-          backups. Notion and other providers have their own terms and may limit access. Contact the operator
-          through the project’s GitHub repository for support or deletion requests.
-        </p>
+    <Layout githubUrl={c.env.GITHUB_URL} title="Terms" intro="The ground rules for using this service.">
+      <section class="panel">
+        <div class="panel-body prose">
+          <p>
+            Use link-router only for content and Notion workspaces you are authorized to access. You control
+            which destinations and devices can save links.
+          </p>
+          <p>
+            The service is provided as is, without a guarantee of availability or preservation. Keep your own
+            backups. Notion and other providers have their own terms and may limit access. Contact the
+            operator through the project’s GitHub repository for support or deletion requests.
+          </p>
+        </div>
       </section>
     </Layout>,
   ),
@@ -168,7 +198,7 @@ web.use('/app/*', async (c, next) => {
   c.set('user', user);
   await next();
 });
-web.get('/app', async (c) => {
+web.get('/app/settings', async (c) => {
   const user = c.get('user');
   const [{ results: connections }, { results: destinations }, { results: keys }] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM notion_connections WHERE user_id = ? ORDER BY created_at')
@@ -191,89 +221,135 @@ web.get('/app', async (c) => {
       }>(),
   ]);
   return c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title={`Hello${user.name ? `, ${user.name}` : ''}`} loggedIn>
-      <h2>Notion connections</h2>
-      <section>
-        <ul>
-          {connections.map((con) => (
-            <li>
-              {con.workspace_name ?? con.workspace_id} ·{' '}
-              {con.status === 'active' ? 'Connected' : <a href="/auth/notion">Reconnect required</a>}
-            </li>
-          ))}
-        </ul>
-        <a href="/auth/notion">Connect another workspace</a>
-      </section>
-      <h2>Destinations</h2>
-      <section>
-        {!destinations.length ? (
-          <p>Add a destination to start saving links. Share a database with your Notion integration first.</p>
-        ) : (
-          <ul>
-            {destinations.map((d) => (
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Settings"
+      intro="Where your links go and which devices can save them."
+      active="settings"
+      loggedIn
+    >
+      <div class="stack">
+        <Panel
+          title="Destinations"
+          description="Notion databases that receive your links."
+          action={
+            <a class="btn btn-sm" href="/app/destinations/new">
+              Add destination
+            </a>
+          }
+        >
+          {!destinations.length ? (
+            <p class="empty">
+              Add a destination to start saving links. Share a database with your Notion integration first.
+            </p>
+          ) : (
+            <ul class="rows">
+              {destinations.map((d) => (
+                <li>
+                  <a class="row-link" href={`/app/destinations/${d.id}`}>
+                    <span class="row-main">
+                      <span class="row-title">{d.name}</span>
+                      <span class="row-meta">Edit name and property mapping</span>
+                    </span>
+                    {d.is_default ? (
+                      <span class="badge" data-tone="accent">
+                        Default
+                      </span>
+                    ) : null}
+                    <Icon name="chevron" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+        <Panel
+          title="Device API keys"
+          description="One key per browser or Shortcut. A key is shown only once."
+          footer={
+            <form action="/app/keys" method="post" class="inline-form">
+              <div class="field">
+                <label for="name">New device name</label>
+                <input id="name" name="name" required maxlength={100} placeholder="My browser" />
+              </div>
+              <button>Create key</button>
+            </form>
+          }
+        >
+          {!keys.length ? (
+            <p class="empty">No keys yet. Create one below for each device.</p>
+          ) : (
+            <ul class="rows">
+              {keys.map((key) => (
+                <li>
+                  <span class="row-main">
+                    <span class="row-title">{key.name}</span>
+                    <span class="row-meta">
+                      <code>{key.prefix}…</code> ·{' '}
+                      {key.revoked_at
+                        ? `Revoked ${formatDate(key.revoked_at, false)}`
+                        : key.last_used_at
+                          ? `Last used ${formatDate(key.last_used_at, false)}`
+                          : 'Never used'}
+                    </span>
+                  </span>
+                  {key.revoked_at ? (
+                    <span class="badge plain">Revoked</span>
+                  ) : (
+                    <form class="inline" action={`/app/keys/${key.id}/revoke`} method="post">
+                      <button class="btn-danger btn-sm" aria-label={`Revoke ${key.name}`}>
+                        Revoke
+                      </button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+        <Panel title="Notion connections" description="Workspaces link-router can write to.">
+          <ul class="rows">
+            {connections.map((con) => (
               <li>
-                <a href={`/app/destinations/${d.id}`}>{d.name}</a>
-                {d.is_default ? ' · Default' : ''}
+                <span class="row-main">
+                  <span class="row-title">{con.workspace_name ?? con.workspace_id}</span>
+                </span>
+                {con.status === 'active' ? (
+                  <span class="badge" data-tone="success">
+                    Connected
+                  </span>
+                ) : (
+                  <a class="btn btn-sm btn-secondary" href="/auth/notion">
+                    Reconnect
+                  </a>
+                )}
               </li>
             ))}
           </ul>
-        )}
-        <a class="button" href="/app/destinations/new">
-          Add destination
-        </a>
-      </section>
-      <h2>Device API keys</h2>
-      <section>
-        <p>Create a separate key for each browser or Shortcut. Keys appear only once.</p>
-        <ul>
-          {keys.map((key) => (
-            <li>
-              <strong>{key.name}</strong> · <code>{key.prefix}…</code> ·{' '}
-              {key.revoked_at ? (
-                'Revoked'
-              ) : (
-                <>
-                  <small>Last used: {key.last_used_at ?? 'never'}</small>{' '}
-                  <form class="inline" action={`/app/keys/${key.id}/revoke`} method="post">
-                    <button>Revoke</button>
-                  </form>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        <form action="/app/keys" method="post">
-          <label for="name">Device name</label>
-          <div class="row">
-            <input id="name" name="name" required maxlength={100} placeholder="My browser" />
-            <button>Create key</button>
-          </div>
-        </form>
-      </section>
-      <h2>Clients</h2>
-      <section>
-        <p>
-          Set the server URL to <code>{c.env.PUBLIC_URL}</code> and use a device API key.
-        </p>
-        <p>
-          <a href="/help/extension">Browser extension setup</a> ·{' '}
-          <a href="/help/shortcuts">Apple Shortcuts setup</a> · <a href="/app/captures">Recent captures</a>
-        </p>
-      </section>
+          <p>
+            <a href="/auth/notion">Connect another workspace</a>
+          </p>
+        </Panel>
+      </div>
     </Layout>,
   );
 });
 web.get('/help/extension', (c) =>
   c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Browser extension setup">
-      <section>
-        <ol>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Browser extension setup"
+      intro="Capture the page you are on, including its full preview, from any Chromium browser."
+      active="extension"
+    >
+      <Panel title="Install and connect">
+        <ol class="steps">
           <li>
             Build and load <code>apps/extension</code> from the link-router repository as an unpacked Chromium
             extension.
           </li>
           <li>
-            Create a device API key in the <a href="/app">dashboard</a>.
+            Create a device API key in <a href="/app/settings">Settings</a>.
           </li>
           <li>
             Open extension options, enter <code>{c.env.PUBLIC_URL}</code> and the key, then test the
@@ -281,20 +357,29 @@ web.get('/help/extension', (c) =>
           </li>
           <li>Open a page and use the extension or Alt+Shift+S to capture it.</li>
         </ol>
-      </section>
+      </Panel>
     </Layout>,
   ),
 );
 web.get('/help/shortcuts', (c) =>
   c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Apple Shortcuts setup">
-      <section>
-        <p>
-          See <code>docs/shortcuts.md</code> in the project repository for the complete Share Sheet guide.
-        </p>
-        <ol>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Apple Shortcuts setup"
+      intro="Save links from the Share Sheet on iPhone, iPad and Mac."
+      active="shortcuts"
+    >
+      <Panel
+        title="Build a Shortcut"
+        description={
+          <>
+            See <code>docs/shortcuts.md</code> in the project repository for the complete Share Sheet guide.
+          </>
+        }
+      >
+        <ol class="steps">
           <li>
-            Create a device API key in the <a href="/app">dashboard</a>.
+            Create a device API key in <a href="/app/settings">Settings</a>.
           </li>
           <li>
             Use Get Contents of URL to POST to <code>{c.env.PUBLIC_URL}/api/v1/captures</code> with an
@@ -305,10 +390,10 @@ web.get('/help/shortcuts', (c) =>
             and <code>note</code>.
           </li>
         </ol>
-        <p>
+        <p class="muted">
           Available tags: <code>GET /api/v1/tags?format=text</code> with the same header.
         </p>
-      </section>
+      </Panel>
     </Layout>,
   ),
 );
@@ -337,28 +422,43 @@ web.get('/app/destinations/new', async (c) => {
     }
   }
   return c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Add a destination" loggedIn>
-      <section>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Add a destination"
+      intro="Choose a Notion database shared with your integration."
+      active="settings"
+      loggedIn
+    >
+      <Panel
+        title="Shared data sources"
+        description="Properties are mapped automatically; you can adjust them next."
+      >
         {warnings.map((w) => (
-          <p class="error">{w}</p>
+          <p class="alert alert-danger">{w}</p>
         ))}
         {choices.length ? (
-          choices.map((choice) => (
-            <form action="/app/destinations" method="post" class="card">
-              <input type="hidden" name="connectionId" value={choice.connection.id} />
-              <input type="hidden" name="dataSourceId" value={choice.id} />
-              <strong>{choice.name}</strong>
-              <p class="muted">{choice.connection.workspace_name}</p>
-              <button>Add destination</button>
-            </form>
-          ))
+          <ul class="rows">
+            {choices.map((choice) => (
+              <li>
+                <span class="row-main">
+                  <span class="row-title">{choice.name}</span>
+                  <span class="row-meta">{choice.connection.workspace_name}</span>
+                </span>
+                <form class="inline" action="/app/destinations" method="post">
+                  <input type="hidden" name="connectionId" value={choice.connection.id} />
+                  <input type="hidden" name="dataSourceId" value={choice.id} />
+                  <button class="btn-sm">Add destination</button>
+                </form>
+              </li>
+            ))}
+          </ul>
         ) : (
-          <p>
+          <p class="empty">
             No shared data sources found. In Notion, add this integration to your database’s connections, then
             refresh this page.
           </p>
         )}
-      </section>
+      </Panel>
     </Layout>,
   );
 });
@@ -400,55 +500,84 @@ web.get('/app/destinations/:id', async (c) => {
   const destination = await destinationFor(c.env, c.get('user').id, c.req.param('id'));
   const connection = await connectionFor(c.env, c.get('user').id, destination.connection_id);
   const schema = await schemaFor(c.env, destination, await clientFor(c.env, connection), true);
-  const mapping = JSON.parse(destination.mapping_json) as Mapping;
+  const mapping = validMapping(JSON.parse(destination.mapping_json) as Mapping, schema);
   return c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title={destination.name} loggedIn>
-      <section>
-        <form action={`/app/destinations/${destination.id}`} method="post">
-          <label for="name">Destination name</label>
-          <input id="name" name="name" value={destination.name} required maxlength={200} />
-          <p>Only matching property types are offered. Other Notion properties are left untouched.</p>
-          {(Object.keys(ALLOWED_TYPES) as Field[]).map((field) => (
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title={destination.name}
+      intro="Choose which Notion properties receive each part of a capture."
+      active="settings"
+      loggedIn
+    >
+      <div class="stack">
+        <form action={`/app/destinations/${destination.id}`} method="post" class="panel">
+          <header class="panel-header">
             <div>
-              <label for={field}>{field}</label>
-              <select id={field} name={field}>
-                <option value="" selected={!mapping[field]}>
-                  Skip
-                </option>
-                {Object.entries(schema.properties)
-                  .filter(([, prop]) => allows(field, prop))
-                  .map(([name, prop]) => (
-                    <option value={name} selected={mapping[field] === name}>
-                      {name} ({prop.type})
-                    </option>
-                  ))}
-              </select>
+              <h2>Destination settings</h2>
+              <p>Only matching property types are offered. Other Notion properties are left untouched.</p>
             </div>
-          ))}
-          <p>
+            {destination.is_default ? (
+              <span class="badge" data-tone="accent">
+                Default
+              </span>
+            ) : null}
+          </header>
+          <div class="panel-body">
+            <div class="field">
+              <label for="name">Destination name</label>
+              <input id="name" name="name" value={destination.name} required maxlength={200} />
+            </div>
+            <div class="field">
+              <span class="label">Property mapping</span>
+              <div class="mapping">
+                {(Object.keys(ALLOWED_TYPES) as Field[]).map((field) => (
+                  <div>
+                    <label for={field}>{FIELD_LABELS[field] ?? field}</label>
+                    <select id={field} name={field}>
+                      <option value="" selected={!mapping[field]}>
+                        Skip
+                      </option>
+                      {Object.entries(schema.properties)
+                        .filter(([, prop]) => allows(field, prop))
+                        .map(([name, prop]) => (
+                          <option value={name} selected={mapping[field] === name}>
+                            {name} ({prop.type})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div class="panel-footer">
+            <a class="btn btn-ghost" href="/app/settings">
+              Cancel
+            </a>
             <button>Save mapping</button>
-          </p>
+          </div>
         </form>
-      </section>
-      <section>
-        <div class="row">
-          {!destination.is_default && (
-            <form action={`/app/destinations/${destination.id}/default`} method="post">
-              <button>Make default</button>
+        <Panel
+          title="Manage destination"
+          description="Deleting a destination preserves capture history and does not delete Notion pages."
+        >
+          <div class="actions">
+            {!destination.is_default && (
+              <form class="inline" action={`/app/destinations/${destination.id}/default`} method="post">
+                <button class="btn-secondary">Make default</button>
+              </form>
+            )}
+            <form
+              class="inline"
+              action={`/app/destinations/${destination.id}/delete`}
+              method="post"
+              onsubmit="return confirm('Delete this destination? Notion pages are kept.')"
+            >
+              <button class="btn-danger">Delete destination</button>
             </form>
-          )}
-          <form
-            action={`/app/destinations/${destination.id}/delete`}
-            method="post"
-            onsubmit="return confirm('Delete this destination? Notion pages are kept.')"
-          >
-            <button>Delete destination</button>
-          </form>
-        </div>
-        <p class="muted">
-          Deleting a destination preserves capture history and does not delete Notion pages.
-        </p>
-      </section>
+          </div>
+        </Panel>
+      </div>
     </Layout>,
   );
 });
@@ -472,7 +601,7 @@ web.post('/app/destinations/:id', async (c) => {
   )
     .bind(name, JSON.stringify(mapping), now(), destination.id, c.get('user').id)
     .run();
-  return c.redirect('/app');
+  return c.redirect('/app/settings');
 });
 web.post('/app/destinations/:id/default', async (c) => {
   const userId = c.get('user').id,
@@ -486,7 +615,7 @@ web.post('/app/destinations/:id/default', async (c) => {
       'UPDATE destinations SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?',
     ).bind(now(), destination.id, userId),
   ]);
-  return c.redirect('/app');
+  return c.redirect('/app/settings');
 });
 web.post('/app/destinations/:id/delete', async (c) => {
   const userId = c.get('user').id,
@@ -497,7 +626,7 @@ web.post('/app/destinations/:id/delete', async (c) => {
       'UPDATE destinations SET is_default = 1 WHERE id = (SELECT id FROM destinations WHERE user_id = ? ORDER BY created_at LIMIT 1) AND NOT EXISTS(SELECT 1 FROM destinations WHERE user_id = ? AND is_default = 1)',
     ).bind(userId, userId),
   ]);
-  return c.redirect('/app');
+  return c.redirect('/app/settings');
 });
 web.post('/app/keys', async (c) => {
   const form = await c.req.parseBody(),
@@ -511,22 +640,33 @@ web.post('/app/keys', async (c) => {
     .bind(id('key'), c.get('user').id, name, key.slice(0, 8), await hash(key), now())
     .run();
   return c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Copy your device key" loggedIn>
-      <section>
-        <p>This key is shown once. Save it in your extension or Shortcut.</p>
-        <p>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Copy your device key"
+      intro="Paste it into the extension options or your Shortcut’s import question."
+      active="settings"
+      loggedIn
+    >
+      <Panel
+        title={name}
+        footer={
+          <a class="btn btn-secondary" href="/app/settings">
+            Back to settings
+          </a>
+        }
+      >
+        <p class="alert alert-warning">This key is shown once. Save it in your extension or Shortcut now.</p>
+        <div class="secret">
           <code id="api-key">{key}</code>
-        </p>
-        <button
-          type="button"
-          onclick="navigator.clipboard.writeText(document.getElementById('api-key').textContent).then(()=>{this.textContent='Copied'}).catch(()=>{this.textContent='Select and copy the key above'})"
-        >
-          Copy key
-        </button>
-        <p>
-          <a href="/app">Back to dashboard</a>
-        </p>
-      </section>
+          <button
+            type="button"
+            class="btn-sm"
+            onclick="navigator.clipboard.writeText(document.getElementById('api-key').textContent).then(()=>{this.textContent='Copied'}).catch(()=>{this.textContent='Select and copy the key above'})"
+          >
+            Copy key
+          </button>
+        </div>
+      </Panel>
     </Layout>,
   );
 });
@@ -536,9 +676,10 @@ web.post('/app/keys/:id/revoke', async (c) => {
   )
     .bind(now(), c.req.param('id'), c.get('user').id)
     .run();
-  return c.redirect('/app');
+  return c.redirect('/app/settings');
 });
-web.get('/app/captures', async (c) => {
+web.get('/app/captures', (c) => c.redirect('/app'));
+web.get('/app', async (c) => {
   const { results: captures } = await c.env.DB.prepare(
     'SELECT c.*, d.external_url, d.error, dst.name AS destination_name FROM captures c LEFT JOIN deliveries d ON d.capture_id = c.id LEFT JOIN destinations dst ON dst.id = d.destination_id WHERE c.user_id = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 50',
   )
@@ -554,24 +695,34 @@ web.get('/app/captures', async (c) => {
       destination_name: string | null;
     }>();
   return c.html(
-    <Layout githubUrl={c.env.GITHUB_URL} title="Recent captures" loggedIn>
-      <section>
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Captures"
+      intro="The last 50 links you saved, with their delivery status."
+      active="captures"
+      loggedIn
+    >
+      <section class="panel" aria-label="Captures">
         {captures.length ? (
           <table>
             <thead>
               <tr>
                 <th>Link</th>
                 <th>Status</th>
-                <th>Destination / details</th>
+                <th>Destination</th>
               </tr>
             </thead>
             <tbody>
               {captures.map((row) => (
                 <tr>
                   <td>
-                    <a href={row.url}>{row.title ?? row.url}</a>
-                    <br />
-                    <small>{row.created_at}</small>
+                    <a class="capture-title" href={row.url} title={row.url}>
+                      {row.title ?? row.url}
+                    </a>
+                    <div class="capture-meta">
+                      {host(row.url)} · {formatDate(row.created_at)}
+                    </div>
+                    {row.error && <p class="alert alert-danger">{row.error}</p>}
                   </td>
                   <td>
                     <span class="badge" data-status={row.status}>
@@ -582,18 +733,18 @@ web.get('/app/captures', async (c) => {
                     {row.external_url ? (
                       <a href={row.external_url}>{row.destination_name ?? 'Open in Notion'}</a>
                     ) : (
-                      row.destination_name
+                      (row.destination_name ?? <span class="muted">—</span>)
                     )}
-                    {row.error && <p class="error">{row.error}</p>}
-                    <br />
-                    <small>{row.id}</small>
+                    <div class="id">{row.id}</div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
-          <p>No captures yet. Save your first link with the extension or a Shortcut.</p>
+          <div class="panel-body">
+            <p class="empty">No captures yet. Save your first link with the extension or a Shortcut.</p>
+          </div>
         )}
       </section>
     </Layout>,

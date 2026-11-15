@@ -4,8 +4,10 @@ import { normalizeUrl, cleanUrl } from '../src/url';
 import { extractMetadata } from '../src/metadata/extract';
 import { inferType, siteName } from '../src/infer-type';
 import { autoMap, buildPagePayload, normalizeTags, validMapping } from '../src/mapping';
+import type { Mapping } from '../src/mapping';
 import { encrypt, decrypt, newApiKey, hash } from '../src/crypto';
 import { KEY, schema } from './helpers';
+import { MAX_TITLE_CHARS, shortTitle } from '@link-router/shared';
 describe('URL normalization', () => {
   it('normalizes dedupe keys while keeping original path and fragment for Notion', () => {
     const input = 'HTTPS://WWW.Example.COM/Story/?z=2&utm_source=share&a=1&fbclid=abc#section';
@@ -103,6 +105,7 @@ describe('mapping and page payload', () => {
     const mapping = autoMap(schema);
     expect(mapping).toEqual({
       title: 'Name',
+      originalTitle: null,
       url: 'URL',
       tags: 'Tags',
       description: 'Description',
@@ -148,6 +151,33 @@ describe('mapping and page payload', () => {
       image: { external: { url: 'https://github.com/cover.png' } },
     });
     expect((payload.children as any[]).some((b) => b.type === 'bookmark')).toBe(false);
+  });
+  it('fills the original title into a column added after the destination was mapped', () => {
+    const { originalTitle: _added, ...saved } = autoMap(schema);
+    const withColumn = {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        'Original title': { id: 'orig', name: 'Original title', type: 'rich_text' },
+      },
+    };
+    expect(validMapping(saved as Mapping, withColumn).originalTitle).toBe('Original title');
+    // An explicit Skip stays skipped.
+    expect(validMapping({ ...saved, originalTitle: null } as Mapping, withColumn).originalTitle).toBeNull();
+    const payload = buildPagePayload(
+      'source-1',
+      saved as Mapping,
+      withColumn,
+      { url: 'https://example.com/p' },
+      {
+        title: 'Short…',
+        originalTitle: 'Short title that was much longer',
+      },
+    );
+    expect((payload.properties as any)['Original title'].rich_text[0].text.content).toBe(
+      'Short title that was much longer',
+    );
+    expect((payload.properties as any).Name.title[0].text.content).toBe('Short…');
   });
   it('skips missing or incompatible mapped fields', () => {
     const mapping = { ...autoMap(schema), url: 'Done', tags: 'Missing' };
@@ -222,5 +252,16 @@ describe('token encryption and device keys', () => {
     expect(newApiKey()).toMatch(/^lr_[a-z2-7]{32}$/);
     expect(newApiKey()).not.toBe(newApiKey());
     expect(await hash('abc')).toHaveLength(64);
+  });
+});
+describe('title shortening', () => {
+  it('keeps short titles and shortens long captions at a word boundary', () => {
+    expect(shortTitle('  A   normal\ntitle ')).toBe('A normal title');
+    const caption =
+      'Studio on Instagram: "We spent three weeks rebuilding this chair from reclaimed oak, and here is every single step of the process 🪑✨ #woodworking"';
+    const short = shortTitle(caption);
+    expect(Array.from(short).length).toBeLessThanOrEqual(MAX_TITLE_CHARS);
+    expect(short).toMatch(/^Studio on Instagram: "We spent three weeks .*\S…$/);
+    expect(caption.startsWith(short.slice(0, -1))).toBe(true);
   });
 });

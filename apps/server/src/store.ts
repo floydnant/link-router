@@ -21,7 +21,7 @@ export async function destinationFor(
     throw new AppError(
       destinationId ? 404 : 400,
       destinationId ? 'not_found' : 'no_destination',
-      destinationId ? 'Destination not found.' : 'Add a destination in the dashboard first.',
+      destinationId ? 'Destination not found.' : 'Add a destination in Settings first.',
     );
   return destination;
 }
@@ -34,7 +34,7 @@ export async function connectionFor(
     .bind(userId, connectionId)
     .first<Connection>();
   if (!connection || connection.status !== 'active')
-    throw new AppError(400, 'destination_unavailable', 'Reconnect Notion in the dashboard.');
+    throw new AppError(400, 'destination_unavailable', 'Reconnect Notion in Settings.');
   return connection;
 }
 export async function schemaFor(

@@ -8,6 +8,7 @@ const webUrl = z
   .refine((value) => !!httpUrl(value), 'Expected an absolute HTTP(S) URL without credentials');
 const metadata: z.ZodType<ClientMetadata> = z.object({
   title: z.string().max(10000).optional(),
+  originalTitle: z.string().max(10000).optional(),
   description: z.string().max(20000).optional(),
   siteName: z.string().max(1000).optional(),
   image: webUrl.optional(),

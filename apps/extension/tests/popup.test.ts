@@ -39,15 +39,13 @@ beforeEach(async () => {
   mocks.capture.mockReset().mockResolvedValue({ status: 'delivered', destination: { name: 'Links' } });
   mocks.get.mockReset().mockResolvedValue({ id: 7, url: 'https://example.com/article' });
   mocks.remove.mockReset().mockResolvedValue(undefined);
-  mocks.target
-    .mockReset()
-    .mockResolvedValue({
-      url: 'https://example.com/article',
-      title: 'Article',
-      metadata: {},
-      warning: '',
-      sourceTabId: 7,
-    });
+  mocks.target.mockReset().mockResolvedValue({
+    url: 'https://example.com/article',
+    title: 'Article',
+    metadata: {},
+    warning: '',
+    sourceTabId: 7,
+  });
   close = vi.spyOn(window, 'close').mockImplementation(() => {});
   container = document.createElement('div');
   document.body.append(container);
@@ -124,4 +122,30 @@ it('also closes the tab for an already-saved duplicate', async () => {
   mocks.capture.mockResolvedValue({ status: 'delivered', duplicate: true, destination: { name: 'Links' } });
   await shortcut(true);
   expect(mocks.remove).toHaveBeenCalledWith(7);
+});
+it('plain Enter in the wrapping title field saves instead of adding a line', async () => {
+  const title = container.querySelector<HTMLTextAreaElement>('#title')!;
+  await act(async () => {
+    title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  expect(mocks.capture).toHaveBeenCalledTimes(1);
+  expect(mocks.capture.mock.calls[0]![0]).toMatchObject({ title: 'Article' });
+  expect(title.value).not.toContain('\n');
+});
+it('focuses tags by default and saves with plain Enter when no tag is being typed', async () => {
+  const tags = container.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  expect(document.activeElement).toBe(tags);
+  await act(async () => {
+    tags.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  expect(mocks.capture).toHaveBeenCalledTimes(1);
+});
+it('saves with Enter when nothing is focused', async () => {
+  (document.activeElement as HTMLElement | null)?.blur();
+  await act(async () => {
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(mocks.capture).toHaveBeenCalledTimes(1);
 });

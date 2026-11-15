@@ -57,6 +57,8 @@ afterEach(() => {
 describe('tag picker keyboard interaction', () => {
   it('navigates suggestions, selects existing casing, and shows the Notion color', () => {
     act(() => input().focus());
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    key('ArrowDown');
     key('ArrowDown');
     key('Enter');
     expect(changed).toHaveBeenLastCalledWith(['Design']);
@@ -94,5 +96,14 @@ describe('tag picker keyboard interaction', () => {
     act(() => input().blur());
     expect(changed).toHaveBeenLastCalledWith(['Something']);
     expect(pending).toHaveBeenLastCalledWith('');
+  });
+  it('leaves a plain Enter with nothing to pick for the form to save', () => {
+    act(() => input().focus());
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    act(() => {
+      input().dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
   });
 });

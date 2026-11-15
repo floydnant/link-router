@@ -12,6 +12,23 @@ export const MAX_HTML_BYTES = 2 * 1024 * 1024;
 /** Allows worst-case URL-encoded or JSON-escaped HTML plus capture fields. */
 export const MAX_API_BODY_BYTES = 16 * 1024 * 1024;
 
+/** Extracted titles longer than this are shortened so they stay about two lines in Notion views. */
+export const MAX_TITLE_CHARS = 80;
+
+/**
+ * Collapse whitespace and shorten a long extracted title (for example an Instagram
+ * caption used as the page title) at a word boundary, with an ellipsis.
+ */
+export function shortTitle(title: string, max = MAX_TITLE_CHARS): string {
+  const text = title.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  const cut = chars.slice(0, max - 1).join('');
+  const space = cut.lastIndexOf(' ');
+  const head = space > cut.length * 0.6 ? cut.slice(0, space) : cut;
+  return `${head.replace(/[\s,;:.\-–—|·]+$/, '')}…`;
+}
+
 /** Where a capture came from. Free-form on the wire, but clients should use these. */
 export type CaptureSource = 'extension' | 'ios' | 'macos' | 'shortcut' | 'api' | (string & {});
 
@@ -22,6 +39,8 @@ export type CaptureSource = 'extension' | 'ios' | 'macos' | 'shortcut' | 'api' |
  */
 export interface ClientMetadata {
   title?: string;
+  /** The page's full title before shortening or editing. Set by the server's preview. */
+  originalTitle?: string;
   description?: string;
   siteName?: string;
   /** Absolute URL of the preview image (og:image / twitter:image). */
