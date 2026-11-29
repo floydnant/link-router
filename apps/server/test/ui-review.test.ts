@@ -12,10 +12,9 @@ it('renders the signed-in shell, captures and the unavailable signup state', asy
     await seedKey(env);
     const day = (n: number) => new Date(Date.UTC(2026, 10, 14 - n, 9 + n, 30)).toISOString();
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO sessions VALUES ('ses_review','usr_1',?,?)").bind(
-        new Date().toISOString(),
-        new Date(Date.now() + 86400000).toISOString(),
-      ),
+      env.DB.prepare(
+        "INSERT INTO sessions (id,user_id,created_at,expires_at) VALUES ('ses_review','usr_1',?,?)",
+      ).bind(new Date().toISOString(), new Date(Date.now() + 86400000).toISOString()),
       env.DB.prepare(
         "INSERT INTO destinations (id,user_id,connection_id,notion_data_source_id,notion_database_id,name,mapping_json,schema_json,schema_fetched_at,is_default,created_at,updated_at) VALUES ('dst_2','usr_1','con_1','source-2','db-2','Research reading — essays, papers and long-form references',?,?,?,0,?,?)",
       ).bind('{}', JSON.stringify(schema), day(0), day(0), day(0)),
@@ -83,10 +82,11 @@ it('renders the signed-in shell, captures and the unavailable signup state', asy
     expect(capturesPage).not.toContain('Overview');
     expect(capturesPage).toContain('data-status="failed"');
     expect(capturesPage).toContain('music.example.com');
-    const landing = await app.request('/', {}, { ...env, NOTION_CLIENT_ID: '', NOTION_CLIENT_SECRET: '' });
+    const landing = await app.request('/', {}, { ...env, WORKOS_CLIENT_ID: '', WORKOS_API_KEY: '' });
     const publicHtml = await landing.text();
     expect(publicHtml).toContain('Public signup is not available yet');
-    expect(publicHtml).not.toContain('href="/auth/notion"');
+    expect(publicHtml).not.toContain('href="/auth/login"');
+    expect(await (await app.request('/', {}, env)).text()).toContain('href="/auth/login"');
     if (process.env.UI_REVIEW_DIR) {
       const dir = process.env.UI_REVIEW_DIR;
       mkdirSync(dir, { recursive: true });

@@ -31,12 +31,15 @@ Enable nodejs_compat in the Worker and keep the adapter testable in Node.
 
 ### Config
 
-`wrangler.jsonc`: D1 binding `DB`, vars `PUBLIC_URL`, `NOTION_CLIENT_ID`, `ALLOW_DEV_LOGIN` ("false" by default).
-Secrets (`.dev.vars` locally, `.dev.vars.example` committed): `NOTION_CLIENT_SECRET`,
+`wrangler.jsonc`: D1 binding `DB`, vars `PUBLIC_URL`, `NOTION_CLIENT_ID`, `WORKOS_CLIENT_ID`, `ALLOW_DEV_LOGIN` ("false" by default).
+Secrets (`.dev.vars` locally, `.dev.vars.example` committed): `NOTION_CLIENT_SECRET`, `WORKOS_API_KEY`,
 `ENCRYPTION_KEY` (base64, 32 bytes), `DEV_NOTION_TOKEN` (optional).
 
 ### Accounts & auth
 
+- **Superseded 2026-11-29:** web sign-in is WorkOS AuthKit with closed sign-up; accounts are keyed by
+  `users.auth_subject` and Notion OAuth only connects workspaces to a signed-in account (see
+  `docs/server-setup.md`). The original v1 design follows.
 - **Sign in with Notion** = account. Public Notion integration, OAuth:
   `https://api.notion.com/v1/oauth/authorize?client_id=…&response_type=code&owner=user&redirect_uri=…&state=…`
   → callback exchanges code at `POST https://api.notion.com/v1/oauth/token` (HTTP Basic client_id:client_secret,
@@ -134,8 +137,8 @@ if it exists and `in_trash` is false, return it with `duplicate: true` (record t
 ### Data model (D1, migrations/0001_init.sql)
 
 ```
-users(id TEXT PK, notion_user_id TEXT UNIQUE, name, email, avatar_url, created_at, updated_at)
-sessions(id TEXT PK, user_id, created_at, expires_at)
+users(id TEXT PK, auth_subject TEXT UNIQUE, name, email, avatar_url, created_at, updated_at)  -- 0002 renamed notion_user_id
+sessions(id TEXT PK, user_id, created_at, expires_at, auth_session_id)
 notion_connections(id PK, user_id, workspace_id, workspace_name, workspace_icon, bot_id,
                    access_token_enc, refresh_token_enc, status ('active'|'needs_reauth'), created_at, updated_at,
                    UNIQUE(user_id, workspace_id))
@@ -160,7 +163,8 @@ error, API returns 502 with `ApiErrorBody` and the capture id. (Retry endpoint/c
 Web (Hono JSX, session cookie):
 
 - `GET /` landing (what it is + "Connect Notion"); logged in → redirect `/app`.
-- `GET /auth/notion`, `GET /auth/notion/callback`, `POST /auth/logout`, `GET /auth/dev` (dev only).
+- `GET /auth/login`, `GET /auth/callback` (WorkOS), `POST /auth/logout`, `GET /app/notion/connect`,
+  `GET /auth/notion/callback` (connect a workspace), `GET /auth/dev` (dev only).
 - `GET /app` dashboard: connections (+ reconnect if needs_reauth), destinations (default marker), API keys,
   links to docs for extension + Shortcuts. If no destination yet → prompt to add one.
 - `GET /app/destinations/new` list data sources from all active connections → `POST /app/destinations`

@@ -1,18 +1,73 @@
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Context } from 'hono';
+import { WorkOS, type User as AuthUser } from '@workos-inc/node';
 import type { AppEnv, Bindings, User } from './types';
 import { id, now } from './types';
 import { hash, encrypt } from './crypto';
 import type { OAuthToken } from './notion';
 import { AppError } from './errors';
 export const SESSION_COOKIE = 'lr_session';
-export const STATE_COOKIE = 'lr_oauth_state';
+export const LOGIN_STATE_COOKIE = 'lr_login_state';
+export const NOTION_STATE_COOKIE = 'lr_oauth_state';
 export const cookieOptions = (env: Bindings) => ({
   httpOnly: true,
   secure: new URL(env.PUBLIC_URL).protocol === 'https:',
   sameSite: 'Lax' as const,
   path: '/',
 });
+export const publicUrl = (env: Bindings, path: string) => `${env.PUBLIC_URL.replace(/\/$/, '')}${path}`;
+
+// Web sign-in: WorkOS AuthKit is used only at login; link-router keeps its own session cookie.
+export const signInConfigured = (env: Bindings) => Boolean(env.WORKOS_CLIENT_ID && env.WORKOS_API_KEY);
+export const notionOAuthConfigured = (env: Bindings) =>
+  Boolean(env.NOTION_CLIENT_ID && env.NOTION_CLIENT_SECRET);
+export function workos(env: Bindings) {
+  if (!signInConfigured(env))
+    throw new AppError(400, 'bad_request', 'Sign in is not configured on this server.');
+  // Built per request: the client captures the global fetch when constructed.
+  return new WorkOS(env.WORKOS_API_KEY, { clientId: env.WORKOS_CLIENT_ID });
+}
+/** The provider session id (`sid` claim) from an access token WorkOS just returned to us over TLS. */
+export function authSessionId(accessToken: string): string | null {
+  try {
+    const payload = accessToken.split('.')[1]!.replaceAll('-', '+').replaceAll('_', '/');
+    const claims = JSON.parse(atob(payload)) as { sid?: unknown };
+    return typeof claims.sid === 'string' ? claims.sid : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * Sign-up is closed: only provider users already linked to a link-router account may sign in.
+ * Returns the account id after refreshing its profile, or null for an unknown provider user.
+ */
+export async function signInLinkedUser(env: Bindings, profile: AuthUser): Promise<string | null> {
+  const user = await env.DB.prepare('SELECT id FROM users WHERE auth_subject = ?')
+    .bind(profile.id)
+    .first<{ id: string }>();
+  if (!user) return null;
+  const name = profile.name ?? ([profile.firstName, profile.lastName].filter(Boolean).join(' ') || null);
+  await env.DB.prepare(
+    'UPDATE users SET name = COALESCE(?, name), email = ?, avatar_url = ?, updated_at = ? WHERE id = ?',
+  )
+    .bind(name, profile.email, profile.profilePictureUrl, now(), user.id)
+    .run();
+  return user.id;
+}
+/** Finds or creates the account for a fixed subject; used by local dev login only. */
+export async function ensureUser(env: Bindings, subject: string, name: string): Promise<string> {
+  const timestamp = now();
+  await env.DB.prepare(
+    'INSERT INTO users (id,auth_subject,name,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(auth_subject) DO NOTHING',
+  )
+    .bind(id('usr'), subject, name, timestamp, timestamp)
+    .run();
+  const user = await env.DB.prepare('SELECT id FROM users WHERE auth_subject = ?')
+    .bind(subject)
+    .first<{ id: string }>();
+  return user!.id;
+}
+
 export async function sessionUser(c: Context<AppEnv>): Promise<User | null> {
   const session = getCookie(c, SESSION_COOKIE);
   if (!session) return null;
@@ -22,7 +77,11 @@ export async function sessionUser(c: Context<AppEnv>): Promise<User | null> {
     .bind(session, now())
     .first<User>();
 }
-export async function startSession(c: Context<AppEnv>, userId: string): Promise<void> {
+export async function startSession(
+  c: Context<AppEnv>,
+  userId: string,
+  authSession: string | null = null,
+): Promise<void> {
   const previous = getCookie(c, SESSION_COOKIE);
   // Drop the replaced session and any of this user's expired ones (no cron needed).
   await c.env.DB.prepare('DELETE FROM sessions WHERE id = ? OR (user_id = ? AND expires_at <= ?)')
@@ -30,15 +89,23 @@ export async function startSession(c: Context<AppEnv>, userId: string): Promise<
     .run();
   const session = id('ses');
   const expires = new Date(Date.now() + 30 * 86400000).toISOString();
-  await c.env.DB.prepare('INSERT INTO sessions (id,user_id,created_at,expires_at) VALUES (?,?,?,?)')
-    .bind(session, userId, now(), expires)
+  await c.env.DB.prepare(
+    'INSERT INTO sessions (id,user_id,created_at,expires_at,auth_session_id) VALUES (?,?,?,?,?)',
+  )
+    .bind(session, userId, now(), expires, authSession)
     .run();
   setCookie(c, SESSION_COOKIE, session, { ...cookieOptions(c.env), maxAge: 30 * 86400 });
 }
-export async function endSession(c: Context<AppEnv>): Promise<void> {
+/** Ends the local session and returns the provider session id, if any, so it can be ended too. */
+export async function endSession(c: Context<AppEnv>): Promise<string | null> {
   const session = getCookie(c, SESSION_COOKIE);
-  if (session) await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session).run();
   deleteCookie(c, SESSION_COOKIE, cookieOptions(c.env));
+  if (!session) return null;
+  const row = await c.env.DB.prepare('SELECT auth_session_id FROM sessions WHERE id = ?')
+    .bind(session)
+    .first<{ auth_session_id: string | null }>();
+  await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session).run();
+  return row?.auth_session_id ?? null;
 }
 export async function apiUser(c: Context<AppEnv>): Promise<User> {
   const match = /^Bearer (lr_[a-z2-7]{32})$/i.exec(c.req.header('Authorization') ?? '');
@@ -54,33 +121,11 @@ export async function apiUser(c: Context<AppEnv>): Promise<User> {
     .run();
   return row;
 }
-export async function saveConnection(
-  env: Bindings,
-  token: OAuthToken,
-  identityOverride?: string,
-): Promise<string> {
-  const owner = token.owner?.user;
-  const identity = identityOverride ?? owner?.id;
-  if (!identity || !token.workspace_id || !token.bot_id)
-    throw new AppError(502, 'upstream_error', 'Notion returned an incomplete account identity.');
-  const existing = await env.DB.prepare('SELECT id FROM users WHERE notion_user_id = ?')
-    .bind(identity)
-    .first<{ id: string }>();
-  const userId = existing?.id ?? id('usr'),
-    timestamp = now();
-  await env.DB.prepare(
-    'INSERT INTO users (id,notion_user_id,name,email,avatar_url,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(notion_user_id) DO UPDATE SET name=excluded.name,email=excluded.email,avatar_url=excluded.avatar_url,updated_at=excluded.updated_at',
-  )
-    .bind(
-      userId,
-      identity,
-      owner?.name ?? token.workspace_name ?? 'Dev user',
-      owner?.person?.email ?? null,
-      owner?.avatar_url ?? null,
-      timestamp,
-      timestamp,
-    )
-    .run();
+/** Attaches (or refreshes) a Notion workspace connection for an existing account. Never creates users. */
+export async function saveConnection(env: Bindings, userId: string, token: OAuthToken): Promise<void> {
+  if (!token.workspace_id || !token.bot_id)
+    throw new AppError(502, 'upstream_error', 'Notion returned an incomplete workspace identity.');
+  const timestamp = now();
   await env.DB.prepare(
     "INSERT INTO notion_connections (id,user_id,workspace_id,workspace_name,workspace_icon,bot_id,access_token_enc,refresh_token_enc,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'active',?,?) ON CONFLICT(user_id,workspace_id) DO UPDATE SET workspace_name=excluded.workspace_name,workspace_icon=excluded.workspace_icon,bot_id=excluded.bot_id,access_token_enc=excluded.access_token_enc,refresh_token_enc=excluded.refresh_token_enc,status='active',updated_at=excluded.updated_at",
   )
@@ -97,5 +142,4 @@ export async function saveConnection(
       timestamp,
     )
     .run();
-  return userId;
 }

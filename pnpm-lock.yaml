@@ -63,6 +63,9 @@ importers:
       '@link-router/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@workos-inc/node':
+        specifier: 12.3.0
+        version: 12.3.0
       cheerio:
         specifier: ^1.2.0
         version: 1.2.0
@@ -1087,6 +1090,10 @@ packages:
 
   '@webext-core/match-patterns@2.0.0':
     resolution: {integrity: sha512-EsyMMKfQuSE4rWCjP/TifwvUWlhC/OhiGn5OK3p9F0d57UmtLib0nzguzPKyxM1/kZV7SkE+jYXkE8gsdPRLmw==}
+
+  '@workos-inc/node@12.3.0':
+    resolution: {integrity: sha512-BuPP/5Zkh4Xjvs6x0qLUsCQzKVIrvacLLuCGhaai9fI/vzKd4JX9OUQoXrbsIqkPY8HWC6uIgCWYZaJxIvXxpA==}
+    engines: {node: '>=22.11.0'}
 
   '@wxt-dev/browser@0.3.7':
     resolution: {integrity: sha512-TCBcayayb2mycJxt9X3kTq3QZerqltx/I4FW1WVTafBcqQC6vUaDz5Sboummy0rVsSMbYzyKnS5118VTw0dt4A==}
@@ -3239,6 +3246,8 @@ snapshots:
       is-potential-custom-element-name: 1.0.1
 
   '@webext-core/match-patterns@2.0.0': {}
+
+  '@workos-inc/node@12.3.0': {}
 
   '@wxt-dev/browser@0.3.7':
     dependencies:

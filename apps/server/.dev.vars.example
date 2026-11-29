@@ -1,6 +1,9 @@
 # Copy to .dev.vars (ignored by git). Generate a real key; see docs/server-setup.md.
 ENCRYPTION_KEY=REPLACE_WITH_BASE64_32_BYTE_KEY
 NOTION_CLIENT_SECRET=
+# Web sign-in (WorkOS AuthKit). Optional locally: dev login works without it.
+# Set WORKOS_CLIENT_ID here or in wrangler.jsonc vars.
+WORKOS_API_KEY=
 DEV_NOTION_TOKEN=
 # Local development only:
 ALLOW_DEV_LOGIN=true

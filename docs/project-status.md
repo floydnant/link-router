@@ -30,8 +30,14 @@ Unrelated destination properties, including Done, remain untouched.
   **My Links**. Accounts/connections/destinations/device keys exist in remote D1.
 - `ALLOW_DEV_LOGIN=false` in production. The demo connection was seeded with an
   encrypted token; the local development login route was not exposed publicly.
-- Public Notion OAuth code exists, but client credentials are unconfigured. The
-  landing page's Connect Notion button is not a working public signup path.
+- Web sign-in (added 2026-11-29) uses WorkOS AuthKit, separate from Notion. Sign-up
+  is closed: an unknown WorkOS user sees an account reference, and the operator links
+  it with `scripts/link-account.py`. Users are keyed by `users.auth_subject`
+  (renamed from `notion_user_id` in migration 0002). The operator configured
+  WorkOS, migrated, deployed and linked the demo account; the user confirmed
+  production sign-in works (2026-11-29).
+- Notion OAuth now only connects workspaces to a signed-in account (`/app/notion/connect`);
+  its client credentials are still unconfigured, so the internal connection remains.
 - Source and support: https://github.com/floydnant/link-router.
 - The accepted POC and later UI work are committed in Git with the code, client
   artifacts and handoff docs. Inspect `git status` for subsequent
@@ -93,7 +99,8 @@ AI tagging or summaries, routing to other databases/apps (including a music app)
 automatic delivery retries, bulk capture, a native share app, other browsers,
 a custom domain/brand, account deletion and a public launch.
 
-Multi-user data separation and per-device keys already exist; public OAuth setup,
-onboarding and broader production-readiness work remain separate from this POC.
+Multi-user data separation and per-device keys already exist; opening sign-up,
+public Notion OAuth setup, onboarding and broader production-readiness work remain
+separate from this POC.
 No paid metadata provider has been configured. Do not introduce one merely to
 replace content that an existing client can already send.

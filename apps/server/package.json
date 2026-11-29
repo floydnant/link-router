@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@link-router/shared": "workspace:*",
+    "@workos-inc/node": "12.3.0",
     "cheerio": "^1.2.0",
     "hono": "^4.10.0",
     "metascraper": "^5.58.6",

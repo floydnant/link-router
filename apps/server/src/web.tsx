@@ -5,7 +5,22 @@ import type { AppEnv, Connection, Destination } from './types';
 import { id, now } from './types';
 import { AppError } from './errors';
 import { Layout, Panel, Icon, formatDate } from './views';
-import { sessionUser, startSession, endSession, saveConnection, cookieOptions, STATE_COOKIE } from './auth';
+import {
+  sessionUser,
+  startSession,
+  endSession,
+  saveConnection,
+  ensureUser,
+  signInLinkedUser,
+  signInConfigured,
+  notionOAuthConfigured,
+  authSessionId,
+  workos,
+  publicUrl,
+  cookieOptions,
+  LOGIN_STATE_COOKIE,
+  NOTION_STATE_COOKIE,
+} from './auth';
 import { exchangeToken, clientFor, NotionClient } from './notion';
 import { ALLOWED_TYPES, allows, autoMap, validMapping } from './mapping';
 import type { Mapping, Field } from './mapping';
@@ -54,15 +69,14 @@ web.get('/', async (c) => {
         </span>
         <h2>Your next great find belongs here.</h2>
         <p>Send links from your browser or Apple Shortcuts to Notion, with titles, images, tags and notes.</p>
-        {c.env.NOTION_CLIENT_ID && c.env.NOTION_CLIENT_SECRET ? (
+        {signInConfigured(c.env) && (
           <div class="actions">
-            <a class="btn" href="/auth/notion">
-              Connect Notion <Icon name="external" size={14} />
+            <a class="btn" href="/auth/login">
+              Sign in
             </a>
           </div>
-        ) : (
-          <p class="alert alert-info">Private preview · Public signup is not available yet.</p>
         )}
+        <p class="alert alert-info">Private preview · Public signup is not available yet.</p>
         {c.env.ALLOW_DEV_LOGIN === 'true' && c.env.DEV_NOTION_TOKEN && (
           <p>
             <a href="/auth/dev">Developer sign in</a>
@@ -137,36 +151,86 @@ web.get('/terms', (c) =>
     </Layout>,
   ),
 );
-web.get('/auth/notion', (c) => {
-  if (!c.env.NOTION_CLIENT_ID || !c.env.NOTION_CLIENT_SECRET)
-    throw new AppError(400, 'destination_unavailable', 'Notion OAuth is not configured on this server.');
+web.get('/auth/login', (c) => {
   const state = crypto.randomUUID();
-  setCookie(c, STATE_COOKIE, state, { ...cookieOptions(c.env), maxAge: 600 });
-  const url = new URL('https://api.notion.com/v1/oauth/authorize');
-  url.search = new URLSearchParams({
-    client_id: c.env.NOTION_CLIENT_ID,
-    response_type: 'code',
-    owner: 'user',
-    redirect_uri: `${c.env.PUBLIC_URL.replace(/\/$/, '')}/auth/notion/callback`,
+  const url = workos(c.env).userManagement.getAuthorizationUrl({
+    provider: 'authkit',
+    clientId: c.env.WORKOS_CLIENT_ID,
+    redirectUri: publicUrl(c.env, '/auth/callback'),
     state,
-  }).toString();
-  return c.redirect(url.href);
+  });
+  setCookie(c, LOGIN_STATE_COOKIE, state, { ...cookieOptions(c.env), maxAge: 600 });
+  return c.redirect(url);
 });
-web.get('/auth/notion/callback', async (c) => {
-  const expected = getCookie(c, STATE_COOKIE),
-    state = c.req.query('state');
-  deleteCookie(c, STATE_COOKIE, cookieOptions(c.env));
+web.get('/auth/callback', async (c) => {
+  const expected = getCookie(c, LOGIN_STATE_COOKIE),
+    state = c.req.query('state'),
+    code = c.req.query('code');
+  deleteCookie(c, LOGIN_STATE_COOKIE, cookieOptions(c.env));
   if (!expected || !state || expected !== state)
-    throw new AppError(400, 'bad_request', 'Invalid or expired OAuth state. Start sign in again.');
+    throw new AppError(400, 'bad_request', 'Invalid or expired sign-in state. Start sign in again.');
+  if (c.req.query('error') || !code) throw new AppError(400, 'bad_request', 'Sign in was cancelled.');
+  const client = workos(c.env);
+  const auth = await client.userManagement.authenticateWithCode({ clientId: c.env.WORKOS_CLIENT_ID, code });
+  const authSession = authSessionId(auth.accessToken);
+  const userId = await signInLinkedUser(c.env, auth.user);
+  if (!userId) {
+    const signOut = authSession
+      ? client.userManagement.getLogoutUrl({ sessionId: authSession, returnTo: publicUrl(c.env, '/') })
+      : '/';
+    return c.html(
+      <Layout
+        githubUrl={c.env.GITHUB_URL}
+        title="Not open yet"
+        intro="link-router is in private preview. This sign-in isn’t linked to an account."
+      >
+        <Panel
+          title="Ask the operator for access"
+          footer={
+            <a class="btn btn-secondary" href={signOut}>
+              Sign out
+            </a>
+          }
+        >
+          <p>Share this account reference with the operator if you were invited:</p>
+          <div class="secret">
+            <code>{auth.user.id}</code>
+          </div>
+        </Panel>
+      </Layout>,
+      403,
+    );
+  }
+  await startSession(c, userId, authSession);
+  return c.redirect('/app');
+});
+web.post('/auth/logout', async (c) => {
+  const authSession = await endSession(c);
+  if (authSession && signInConfigured(c.env))
+    return c.redirect(
+      workos(c.env).userManagement.getLogoutUrl({ sessionId: authSession, returnTo: publicUrl(c.env, '/') }),
+    );
+  return c.redirect('/');
+});
+// Notion OAuth connects a workspace to the signed-in account; it is not a sign-in method.
+web.get('/auth/notion/callback', async (c) => {
+  const user = await sessionUser(c);
+  if (!user) return c.redirect('/');
+  const expected = getCookie(c, NOTION_STATE_COOKIE),
+    state = c.req.query('state');
+  deleteCookie(c, NOTION_STATE_COOKIE, cookieOptions(c.env));
+  if (!expected || !state || expected !== state)
+    throw new AppError(400, 'bad_request', 'Invalid or expired Notion state. Connect Notion again.');
   const code = c.req.query('code');
-  if (c.req.query('error') || !code) throw new AppError(400, 'bad_request', 'Notion sign in was cancelled.');
+  if (c.req.query('error') || !code)
+    throw new AppError(400, 'bad_request', 'Connecting Notion was cancelled.');
   const token = await exchangeToken(c.env, {
     grant_type: 'authorization_code',
     code,
-    redirect_uri: `${c.env.PUBLIC_URL.replace(/\/$/, '')}/auth/notion/callback`,
+    redirect_uri: publicUrl(c.env, '/auth/notion/callback'),
   });
-  await startSession(c, await saveConnection(c.env, token));
-  return c.redirect('/app');
+  await saveConnection(c.env, user.id, token);
+  return c.redirect('/app/settings');
 });
 web.get('/auth/dev', async (c) => {
   if (c.env.ALLOW_DEV_LOGIN !== 'true' || !c.env.DEV_NOTION_TOKEN) return c.notFound();
@@ -175,28 +239,37 @@ web.get('/auth/dev', async (c) => {
     name?: string;
     bot?: { workspace_id?: string; workspace_name?: string };
   }>('/users/me');
-  const userId = await saveConnection(
-    c.env,
-    {
-      access_token: c.env.DEV_NOTION_TOKEN,
-      bot_id: bot.id,
-      workspace_id: bot.bot?.workspace_id ?? `dev:${bot.id}`,
-      workspace_name: bot.bot?.workspace_name ?? bot.name ?? 'Development workspace',
-    },
-    `dev:${bot.id}`,
-  );
+  const workspaceName = bot.bot?.workspace_name ?? bot.name ?? 'Development workspace';
+  const userId = await ensureUser(c.env, `dev:${bot.id}`, workspaceName);
+  await saveConnection(c.env, userId, {
+    access_token: c.env.DEV_NOTION_TOKEN,
+    bot_id: bot.id,
+    workspace_id: bot.bot?.workspace_id ?? `dev:${bot.id}`,
+    workspace_name: workspaceName,
+  });
   await startSession(c, userId);
   return c.redirect('/app');
-});
-web.post('/auth/logout', async (c) => {
-  await endSession(c);
-  return c.redirect('/');
 });
 web.use('/app/*', async (c, next) => {
   const user = await sessionUser(c);
   if (!user) return c.redirect('/');
   c.set('user', user);
   await next();
+});
+web.get('/app/notion/connect', (c) => {
+  if (!notionOAuthConfigured(c.env))
+    throw new AppError(400, 'destination_unavailable', 'Notion OAuth is not configured on this server.');
+  const state = crypto.randomUUID();
+  setCookie(c, NOTION_STATE_COOKIE, state, { ...cookieOptions(c.env), maxAge: 600 });
+  const url = new URL('https://api.notion.com/v1/oauth/authorize');
+  url.search = new URLSearchParams({
+    client_id: c.env.NOTION_CLIENT_ID,
+    response_type: 'code',
+    owner: 'user',
+    redirect_uri: publicUrl(c.env, '/auth/notion/callback'),
+    state,
+  }).toString();
+  return c.redirect(url.href);
 });
 web.get('/app/settings', async (c) => {
   const user = c.get('user');
@@ -318,17 +391,23 @@ web.get('/app/settings', async (c) => {
                   <span class="badge" data-tone="success">
                     Connected
                   </span>
-                ) : (
-                  <a class="btn btn-sm btn-secondary" href="/auth/notion">
+                ) : notionOAuthConfigured(c.env) ? (
+                  <a class="btn btn-sm btn-secondary" href="/app/notion/connect">
                     Reconnect
                   </a>
+                ) : (
+                  <span class="badge plain">Needs reconnect</span>
                 )}
               </li>
             ))}
           </ul>
-          <p>
-            <a href="/auth/notion">Connect another workspace</a>
-          </p>
+          {notionOAuthConfigured(c.env) ? (
+            <p>
+              <a href="/app/notion/connect">Connect {connections.length ? 'another' : 'a'} workspace</a>
+            </p>
+          ) : (
+            <p class="empty">Connecting Notion yourself isn’t available on this server yet.</p>
+          )}
         </Panel>
       </div>
     </Layout>,

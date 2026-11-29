@@ -29,6 +29,12 @@ https://github.com/floydnant/link-router.
 
 - Server: Hono Worker + D1; Notion is the first delivery destination. Captures and
   delivery outcomes are recorded even when Notion delivery fails.
+- Web sign-in is WorkOS AuthKit, used only at login; link-router keeps its own
+  `lr_session` cookie. Accounts are keyed by `users.auth_subject`, not a destination
+  identity. Sign-up is closed: unknown WorkOS users get no account; operators link
+  them with `scripts/link-account.py`. Notion OAuth attaches connections to the
+  signed-in account and must never create accounts or sessions. Do not rebuild the
+  `users` table in a migration: D1 enforces foreign keys and dropping it cascades.
 - Metadata extraction is centralized in `apps/server/src/metadata/extract.ts`.
   Use Metascraper with Amazon rules ahead of generic rules. The small adapter
   maps names to the shared contract and normalizes JSON-LD graphs inside arrays.
@@ -126,5 +132,6 @@ are available there.
 
 Keep `ALLOW_DEV_LOGIN=false` on the public Worker and do not upload
 `DEV_NOTION_TOKEN`. The current demo account was provisioned by the operator with
-an encrypted internal connection. Public OAuth is implemented but unconfigured;
-there is no working public signup yet. See the status document for limitations.
+an encrypted internal connection. `WORKOS_API_KEY` is a Worker secret; the WorkOS
+client id is a public var. Public Notion OAuth is implemented but unconfigured,
+and there is no public signup. See the status document for limitations.

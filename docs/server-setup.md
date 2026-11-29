@@ -10,7 +10,7 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
    pnpm install
    ```
 
-2. Open [Notion integrations](https://www.notion.so/profile/integrations) and create an **internal** integration in your test workspace. Give it read content, insert content, and update content capabilities, plus access to user information needed for sign in. Copy its internal integration token.
+2. Open [Notion integrations](https://www.notion.so/profile/integrations) and create an **internal** integration in your test workspace. Give it read content, insert content, and update content capabilities, Copy its internal integration token.
 3. In Notion, create or select a database, open its menu → Connections, and connect the integration. Include a title property, a URL property, and optionally Tags (multi-select), Description (text), Site (select or text), Type (select), and Source (select or text). Other properties such as Done are left alone.
 4. Copy the environment example:
 
@@ -24,9 +24,9 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
    node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64') + '\n')"
    ```
 
-   Paste the result into `ENCRYPTION_KEY` in `.dev.vars`. It must decode to exactly **32 bytes**. Set `DEV_NOTION_TOKEN` to your internal integration token, `ALLOW_DEV_LOGIN=true`, and `PUBLIC_URL=http://localhost:8787`. Keep `.dev.vars` private; it is ignored by git. OAuth client secrets may stay blank for dev login.
+   Paste the result into `ENCRYPTION_KEY` in `.dev.vars`. It must decode to exactly **32 bytes**. Set `DEV_NOTION_TOKEN` to your internal integration token, `ALLOW_DEV_LOGIN=true`, and `PUBLIC_URL=http://localhost:8787`. Keep `.dev.vars` private; it is ignored by git. WorkOS and Notion OAuth credentials may stay blank for dev login.
 
-6. Apply the migration to local D1 and start the Worker:
+6. Apply the migrations to local D1 and start the Worker:
 
    ```sh
    pnpm --filter @link-router/server db:migrate:local
@@ -35,7 +35,7 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
 
    The placeholder D1 id works for local development; no Cloudflare login is needed for local D1. Wrangler stores local state under `apps/server/.wrangler/`.
 
-7. Visit `http://localhost:8787/auth/dev`. This calls Notion `/v1/users/me`, creates a development account and encrypted connection, and starts a session. Without a real, valid token it will fail; a successful local boot alone does not verify Notion delivery. Dev identities use `dev:<bot id>` and are intentionally separate from production OAuth identities. When Notion omits the workspace id from its bot response, the bot id also identifies the local development connection.
+7. Visit `http://localhost:8787/auth/dev`. This calls Notion `/v1/users/me`, creates a development account and encrypted connection, and starts a session. Without a real, valid token it will fail; a successful local boot alone does not verify Notion delivery. Dev accounts use the sign-in subject `dev:<bot id>` and are intentionally separate from WorkOS identities. When Notion omits the workspace id from its bot response, the bot id also identifies the local development connection.
 8. On the Settings page (`/app/settings`), add a destination, review its automatically selected property mapping, and create a device API key. Copy the key immediately; only its SHA-256 hash is stored. Use separate keys for browsers and Shortcuts.
 9. Test the API with that key (substitute locally; do not commit it):
 
@@ -82,16 +82,43 @@ Expect HTML 200, HTML 200, and JSON 401 respectively. Stop Wrangler with Ctrl+C.
 
    ```sh
    pnpm --filter @link-router/server db:migrate:remote
-   pnpm --filter @link-router/server deploy
+   pnpm --filter @link-router/server run deploy
    ```
 
-   An initial deployment with OAuth unconfigured serves the landing, privacy, and terms pages. This lets you supply real URLs when creating the public integration in the next section. Wrangler may offer to create the Worker during the first secret upload; alternatively deploy once before setting the secret.
+   An initial deployment without sign-in configured serves the landing, privacy, and terms pages. This lets you supply real URLs when configuring WorkOS and Notion below. Wrangler may offer to create the Worker during the first secret upload; alternatively deploy once before setting the secret.
 
-6. Check `/privacy`, `/terms`, and `/api/v1/me` on workers.dev. The API should give JSON 401 without a key. Complete OAuth configuration below, then deploy the updated vars again.
+6. Check `/privacy`, `/terms`, and `/api/v1/me` on workers.dev. The API should give JSON 401 without a key. Configure sign-in below, then deploy the updated vars again.
 
 Do not upload `DEV_NOTION_TOKEN` in production. If you previously did so, remove it with `wrangler secret delete DEV_NOTION_TOKEN` and keep `ALLOW_DEV_LOGIN=false`. Web sessions use HttpOnly, SameSite=Lax cookies, with Secure on HTTPS (omitted on local HTTP). POST forms verify Origin against PUBLIC_URL; configure the exact public origin rather than a proxy's internal address.
 
-## 3. Create the public Notion OAuth integration
+## 3. Configure web sign-in (WorkOS AuthKit)
+
+Web pages use WorkOS AuthKit only to identify the person signing in. After the callback, link-router starts its own 30-day `lr_session` cookie; device API keys and the `/api/v1` API are unaffected. Sign-in is independent of Notion: Notion is connected later as a destination.
+
+1. Create a [WorkOS](https://workos.com) account. In the dashboard environment you want to use (Staging keys start with `sk_test_`, Production with `sk_live_`), enable AuthKit.
+2. Under Redirects, add the redirect URI `<PUBLIC_URL>/auth/callback` (for local testing also `http://localhost:8787/auth/callback`), and set the sign-out redirect to `<PUBLIC_URL>/`. Signing out ends the local session and then the AuthKit session through WorkOS's logout URL, which returns to that page.
+3. Under Authentication, enable the methods you want. The current choice is email codes (Magic Auth) and passkeys; Google or GitHub can be added later.
+4. Copy the client id into `WORKOS_CLIENT_ID` in `wrangler.jsonc`. Save the API key as a secret and deploy:
+
+   ```sh
+   pnpm --filter @link-router/server exec wrangler secret put WORKOS_API_KEY
+   pnpm --filter @link-router/server run deploy
+   ```
+
+   The landing page shows **Sign in** only when both values are present. For local testing, put both in `.dev.vars`.
+
+5. Sign-up is closed. A WorkOS user without a linked account sees a "Not open yet" page with an account reference (`user_...`) and gets no account or session. Link it to an existing account as the operator:
+
+   ```sh
+   python3 scripts/link-account.py list --remote
+   python3 scripts/link-account.py link <account id> <user_... reference> --remote
+   ```
+
+   The script runs `wrangler d1 execute` and refuses identifiers containing anything but letters, digits, `_` and `-`. It does not move a reference that is already linked to another account. Sign in again afterwards. Each sign-in refreshes the account's name, email and avatar from WorkOS.
+
+## 4. Create the public Notion OAuth integration (connecting workspaces)
+
+This step lets signed-in users connect their own Notion workspaces. It is not a sign-in method. An operator-provisioned internal connection keeps working without it.
 
 1. In [Notion integrations](https://www.notion.so/profile/integrations), create/configure a **public** integration. Choose the required read/insert/update content and user information capabilities. Complete Notion's distribution/organization fields as requested.
 2. Set the OAuth redirect URI to exactly:
@@ -107,17 +134,17 @@ Do not upload `DEV_NOTION_TOKEN` in production. If you previously did so, remove
 
    ```sh
    pnpm --filter @link-router/server exec wrangler secret put NOTION_CLIENT_SECRET
-   pnpm --filter @link-router/server deploy
+   pnpm --filter @link-router/server run deploy
    ```
 
    For local OAuth, put the same client id/secret in `.dev.vars` and ensure PUBLIC_URL matches the local registered callback.
 
-5. Visit the Worker, choose Connect Notion, authorize a workspace and select/share the databases you want available. The callback identifies users by Notion's owner user id, encrypts access/refresh tokens, and creates a 30-day web session. Connecting another workspace under the same Notion identity adds a connection. Reconnecting a workspace updates its tokens.
+5. Sign in, open Settings → Notion connections → Connect a workspace (`/app/notion/connect`), authorize a workspace and select/share the databases you want available. The callback requires a signed-in session, attaches the connection to that account and encrypts access/refresh tokens; it never creates accounts. Connecting another workspace adds a connection. Reconnecting a workspace updates its tokens.
 6. Add a destination from the discovered **data sources**, review the mapping, and create a device key. If no sources appear, check the database's Notion connections and the integration's content permissions. Notion API requests use `Notion-Version: 2026-03-11`, data-source search/schema endpoints, and a `data_source_id` page parent.
 
 On a Notion 401, the server tries one refresh, stores the new access token (and the new refresh token, if Notion rotated it), and retries once. A persistent failure marks the connection as needing reauthorization; reconnect through Settings. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
 
-## 4. Validation and operational notes
+## 5. Validation and operational notes
 
 ```sh
 pnpm --filter @link-router/server typecheck
@@ -128,4 +155,4 @@ Tests use real SQLite migrations/queries and mocked fetch; they do not claim tha
 
 Metadata HTML is best effort: an 8-second timeout, 2 MiB read limit, oEmbed for known providers (fetched in parallel; it wins over their HTML), and URL-only fallback prevent preview failures from blocking captures. Schema caching lasts at most ten minutes, with one refresh/rebuild on a Notion validation error. Rate limits respect Retry-After for one retry up to 30 seconds; longer waits fail and are visible in capture history. Complete client HTML is limited to 2 MiB UTF-8, and API request bodies to 16 MiB to allow encoding overhead. HTML is parsed with Metascraper (including Amazon rules) and is never stored. The Worker enables nodejs_compat for this dependency. Tags/select names remove commas and enforce Notion limits.
 
-Authentication is either a web session or a per-device API key; the API ignores session cookies and enables wildcard CORS for bearer clients. Revoking a key affects that device only. Destination deletion keeps captures/deliveries and clears their destination reference; it never deletes Notion pages. Account deletion is a manual operator action requested through GitHub in this version. Retry jobs, alternate destinations, self-service account deletion, and billing are outside v1.
+Authentication is either a web session (started after WorkOS sign-in) or a per-device API key; the API ignores session cookies and enables wildcard CORS for bearer clients. Revoking a key affects that device only. Destination deletion keeps captures/deliveries and clears their destination reference; it never deletes Notion pages. Account deletion is a manual operator action requested through GitHub in this version. Retry jobs, alternate destinations, self-service account deletion, and billing are outside v1.

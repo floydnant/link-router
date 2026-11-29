@@ -14,7 +14,9 @@ afterEach(() => {
 const bearer = { Authorization: `Bearer ${apiKey}` };
 async function webSession() {
   await seed(db.env);
-  await db.env.DB.prepare("INSERT INTO sessions VALUES ('ses_test','usr_1',?,?)")
+  await db.env.DB.prepare(
+    "INSERT INTO sessions (id,user_id,created_at,expires_at) VALUES ('ses_test','usr_1',?,?)",
+  )
     .bind(new Date().toISOString(), new Date(Date.now() + 86400000).toISOString())
     .run();
   return { Cookie: 'lr_session=ses_test', Origin: db.env.PUBLIC_URL };
@@ -235,54 +237,148 @@ describe('web auth and account isolation', () => {
     expect((await app.request('/app', {}, db.env)).status).toBe(302);
     expect((await app.request('/auth/dev', {}, db.env)).status).toBe(404);
   });
-  it('sets short-lived OAuth state and rejects a mismatched callback without fetch', async () => {
+  it('starts AuthKit sign-in with short-lived state and rejects a mismatched callback without fetch', async () => {
     const fetcher = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetcher);
-    const response = await app.request('/auth/notion', {}, db.env);
+    const response = await app.request('/auth/login', {}, db.env);
     expect(response.status).toBe(302);
-    expect(response.headers.get('Set-Cookie')).toContain('HttpOnly');
+    expect(response.headers.get('Set-Cookie')).toMatch(/^lr_login_state=.*HttpOnly/);
     const location = new URL(response.headers.get('Location')!);
-    expect(location.searchParams.get('redirect_uri')).toBe('http://localhost:8787/auth/notion/callback');
+    expect(location.origin).toBe('https://api.workos.com');
+    expect(location.searchParams.get('provider')).toBe('authkit');
+    expect(location.searchParams.get('client_id')).toBe('client_workos');
+    expect(location.searchParams.get('redirect_uri')).toBe('http://localhost:8787/auth/callback');
     const callback = await app.request(
-      '/auth/notion/callback?state=bad&code=code',
+      '/auth/callback?state=bad&code=code',
       { headers: { Cookie: response.headers.get('Set-Cookie')!.split(';')[0]! } },
       db.env,
     );
     expect(callback.status).toBe(400);
     expect(fetcher).not.toHaveBeenCalled();
+    const unconfigured = await app.request('/auth/login', {}, { ...db.env, WORKOS_API_KEY: '' });
+    expect(unconfigured.status).toBe(400);
   });
-  it('completes OAuth, encrypts tokens, and creates a 30-day session', async () => {
-    const start = await app.request('/auth/notion', {}, db.env);
+  async function authKitCallback(subject: string) {
+    const start = await app.request('/auth/login', {}, db.env);
     const state = new URL(start.headers.get('Location')!).searchParams.get('state');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof fetch>().mockResolvedValue(
-        json({
-          access_token: 'notion-secret',
-          refresh_token: 'refresh-secret',
-          bot_id: 'bot',
-          workspace_id: 'workspace',
-          workspace_name: 'Work',
-          owner: {
-            type: 'user',
-            user: { id: 'notion-user', name: 'Ada', person: { email: 'ada@example.com' } },
-          },
-        }),
-      ),
+    const claims = btoa(JSON.stringify({ sid: 'session_auth', sub: subject })).replace(/=+$/, '');
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      json({
+        user: {
+          object: 'user',
+          id: subject,
+          email: 'ada@example.com',
+          email_verified: true,
+          first_name: 'Ada',
+          last_name: 'Lovelace',
+          profile_picture_url: null,
+          created_at: '2026-11-01T00:00:00.000Z',
+          updated_at: '2026-11-01T00:00:00.000Z',
+        },
+        access_token: `header.${claims}.signature`,
+        refresh_token: 'refresh-workos',
+      }),
     );
+    vi.stubGlobal('fetch', fetcher);
     const response = await app.request(
-      `/auth/notion/callback?state=${state}&code=code`,
+      `/auth/callback?state=${state}&code=code`,
       { headers: { Cookie: start.headers.get('Set-Cookie')!.split(';')[0]! } },
       db.env,
     );
+    return { response, fetcher };
+  }
+  it('signs a linked AuthKit user into their existing account with a 30-day session', async () => {
+    await seed(db.env);
+    const { response, fetcher } = await authKitCallback('user_ada');
     expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe('/app');
     expect(response.headers.get('Set-Cookie')).toContain('Max-Age=2592000');
-    const token = await db.env.DB.prepare('SELECT access_token_enc FROM notion_connections').first<string>(
-      'access_token_enc',
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toBe('https://api.workos.com/user_management/authenticate');
+    expect(JSON.parse(String(init!.body))).toMatchObject({
+      grant_type: 'authorization_code',
+      client_id: 'client_workos',
+      client_secret: 'sk_test_workos',
+      code: 'code',
+    });
+    expect(await db.env.DB.prepare('SELECT user_id, auth_session_id FROM sessions').first()).toEqual({
+      user_id: 'usr_1',
+      auth_session_id: 'session_auth',
+    });
+    expect(await db.env.DB.prepare('SELECT name, email FROM users').first()).toEqual({
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+    });
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n')).toBe(1);
+  });
+  it('keeps sign-up closed: an unknown AuthKit user gets no account or session', async () => {
+    await seed(db.env);
+    const { response } = await authKitCallback('user_stranger');
+    expect(response.status).toBe(403);
+    const html = await response.text();
+    expect(html).toContain('user_stranger');
+    expect(html).toContain('/user_management/sessions/logout?session_id=session_auth');
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n')).toBe(1);
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first('n')).toBe(0);
+  });
+  it('signs out locally and ends the AuthKit session', async () => {
+    await seed(db.env);
+    await db.env.DB.prepare(
+      "INSERT INTO sessions (id,user_id,created_at,expires_at,auth_session_id) VALUES ('ses_auth','usr_1',?,?,'session_auth')",
+    )
+      .bind(new Date().toISOString(), new Date(Date.now() + 86400000).toISOString())
+      .run();
+    const response = await app.request(
+      '/auth/logout',
+      { method: 'POST', headers: { Cookie: 'lr_session=ses_auth', Origin: db.env.PUBLIC_URL } },
+      db.env,
     );
-    expect(token).not.toContain('notion-secret');
-    expect(await decrypt(token!, db.env.ENCRYPTION_KEY)).toBe('notion-secret');
-    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first('n')).toBe(1);
+    const location = new URL(response.headers.get('Location')!);
+    expect(location.pathname).toBe('/user_management/sessions/logout');
+    expect(location.searchParams.get('session_id')).toBe('session_auth');
+    expect(location.searchParams.get('return_to')).toBe('http://localhost:8787/');
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first('n')).toBe(0);
+  });
+  it('connects Notion to the signed-in account only, with encrypted tokens', async () => {
+    expect((await app.request('/app/notion/connect', {}, db.env)).status).toBe(302);
+    const headers = await webSession();
+    const start = await app.request('/app/notion/connect', { headers }, db.env);
+    const location = new URL(start.headers.get('Location')!);
+    expect(location.origin).toBe('https://api.notion.com');
+    expect(location.searchParams.get('redirect_uri')).toBe('http://localhost:8787/auth/notion/callback');
+    const state = location.searchParams.get('state');
+    const stateCookie = start.headers.get('Set-Cookie')!.split(';')[0]!;
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      json({
+        access_token: 'notion-secret',
+        refresh_token: 'refresh-secret',
+        bot_id: 'bot-public',
+        workspace_id: 'workspace-2',
+        workspace_name: 'Work',
+        owner: { type: 'user', user: { id: 'notion-user', name: 'Ada' } },
+      }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const anonymous = await app.request(
+      `/auth/notion/callback?state=${state}&code=code`,
+      { headers: { Cookie: stateCookie } },
+      db.env,
+    );
+    expect(anonymous.headers.get('Location')).toBe('/');
+    expect(fetcher).not.toHaveBeenCalled();
+    const response = await app.request(
+      `/auth/notion/callback?state=${state}&code=code`,
+      { headers: { Cookie: `${headers.Cookie}; ${stateCookie}` } },
+      db.env,
+    );
+    expect(response.headers.get('Location')).toBe('/app/settings');
+    const row = await db.env.DB.prepare(
+      "SELECT user_id, access_token_enc FROM notion_connections WHERE workspace_id = 'workspace-2'",
+    ).first<{ user_id: string; access_token_enc: string }>();
+    expect(row!.user_id).toBe('usr_1');
+    expect(row!.access_token_enc).not.toContain('notion-secret');
+    expect(await decrypt(row!.access_token_enc, db.env.ENCRYPTION_KEY)).toBe('notion-secret');
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n')).toBe(1);
   });
   it('checks form origin and creates/revokes per-device keys without exposing hashes', async () => {
     const headers = await webSession();
@@ -377,7 +473,7 @@ describe('web auth and account isolation', () => {
     const response = await app.request('/auth/dev', {}, db.env);
     expect(response.status).toBe(302);
     expect(fetcher.mock.calls[0]![0]).toBe('https://api.notion.com/v1/users/me');
-    expect(await db.env.DB.prepare('SELECT notion_user_id FROM users').first('notion_user_id')).toBe(
+    expect(await db.env.DB.prepare('SELECT auth_subject FROM users').first('auth_subject')).toBe(
       'dev:bot-dev',
     );
     expect(await db.env.DB.prepare('SELECT workspace_id FROM notion_connections').first('workspace_id')).toBe(

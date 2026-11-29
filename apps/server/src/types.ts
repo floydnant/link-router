@@ -6,11 +6,13 @@ export interface Bindings {
   NOTION_CLIENT_SECRET: string;
   ENCRYPTION_KEY: string;
   ALLOW_DEV_LOGIN: string;
+  WORKOS_CLIENT_ID?: string;
+  WORKOS_API_KEY?: string;
   DEV_NOTION_TOKEN?: string;
 }
 export interface User {
   id: string;
-  notion_user_id: string;
+  auth_subject: string;
   name: string | null;
   email: string | null;
   avatar_url: string | null;

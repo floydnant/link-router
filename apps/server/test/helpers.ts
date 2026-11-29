@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import type { Bindings } from '../src/types';
 import type { DataSource } from '../src/mapping';
 import { autoMap } from '../src/mapping';
@@ -27,7 +27,11 @@ export const schema: DataSource = {
 };
 export function database() {
   const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+  const migrations = new URL('../migrations/', import.meta.url);
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith('.sql'))
+    .sort())
+    sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'));
   function prepare(sql: string) {
     let args: (string | number | null)[] = [];
     const wrapper = {
@@ -71,13 +75,15 @@ export function database() {
     NOTION_CLIENT_SECRET: 'secret',
     ENCRYPTION_KEY: KEY,
     ALLOW_DEV_LOGIN: 'false',
+    WORKOS_CLIENT_ID: 'client_workos',
+    WORKOS_API_KEY: 'sk_test_workos',
   };
   return { env, sqlite };
 }
 export async function seed(env: Bindings, refresh = false) {
   const timestamp = new Date().toISOString();
-  await env.DB.prepare('INSERT INTO users (id,notion_user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)')
-    .bind('usr_1', 'notion-user', 'Ada', timestamp, timestamp)
+  await env.DB.prepare('INSERT INTO users (id,auth_subject,name,created_at,updated_at) VALUES (?,?,?,?,?)')
+    .bind('usr_1', 'user_ada', 'Ada', timestamp, timestamp)
     .run();
   await env.DB.prepare(
     "INSERT INTO notion_connections (id,user_id,workspace_id,workspace_name,bot_id,access_token_enc,refresh_token_enc,status,created_at,updated_at) VALUES ('con_1','usr_1','workspace','Workspace','bot',?,?,'active',?,?)",

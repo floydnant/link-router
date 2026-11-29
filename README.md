@@ -61,8 +61,10 @@ rebuilding. Local server development requires the ignored `.dev.vars`; follow th
 [server guide](docs/server-setup.md) before starting `pnpm --filter @link-router/server dev`.
 
 The deployed demo is https://link-router.link-router-server.workers.dev. It uses
-an operator-provisioned internal Notion connection. Public OAuth login is not yet
-configured; the public site's Connect Notion button is not a working signup flow.
+an operator-provisioned internal Notion connection. Web sign-in uses WorkOS
+AuthKit with closed sign-up: an operator links each sign-in to an account
+(`scripts/link-account.py`). Notion OAuth only connects workspaces to a signed-in
+account and is not yet configured in production.
 
 ## Credentials and live data
 
