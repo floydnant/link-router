@@ -8,6 +8,8 @@
     "PUBLIC_URL": "https://link-router.link-router-server.workers.dev",
     "NOTION_CLIENT_ID": "",
     "WORKOS_CLIENT_ID": "client_01M8MCAE73D7V4K1BHB06CZCVQ",
+    // Fixed by the public key in apps/extension/wxt.config.ts; allowed browser sign-in redirects.
+    "EXTENSION_IDS": "bpcbfigggekpkcpdmcopijkaiecdcpec",
     "GITHUB_URL": "https://github.com/floydnant/link-router",
     "ALLOW_DEV_LOGIN": "false",
   },

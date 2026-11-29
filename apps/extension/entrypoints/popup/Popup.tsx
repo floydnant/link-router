@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { CaptureResponse, ClientMetadata, DestinationSummary } from '@link-router/shared';
 import { api, errorMessage } from '../../lib/api';
-import { isConfigured, settings, tagCache } from '../../lib/settings';
+import { browserSignInState, DEFAULT_SERVER_URL, isConfigured, settings, tagCache } from '../../lib/settings';
 import type { Settings } from '../../lib/settings';
 import { capturePage } from '../../lib/metadata';
 import { MAX_HTML_BYTES } from '@link-router/shared';
-import { loadCaptureTarget } from '../../lib/capture-target';
+import { loadCaptureTarget, UnsupportedPageError } from '../../lib/capture-target';
 import { normalizeTags } from '../../lib/tags';
 import type { TagOption } from '../../lib/tags';
 import { TagPicker } from '../../components/TagPicker';
@@ -15,6 +15,7 @@ import { Icon } from '../../components/Icon';
 export function Popup() {
   const [config, setConfig] = useState<Settings>();
   const [loading, setLoading] = useState(true);
+  const [signInState, setSignInState] = useState({ pending: false, error: '' });
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [metadata, setMetadata] = useState<ClientMetadata>({});
@@ -30,6 +31,8 @@ export function Popup() {
   const [refreshingTags, setRefreshingTags] = useState(false);
   const [tagWarning, setTagWarning] = useState('');
   const [error, setError] = useState('');
+  /** Why this tab can't be captured (e.g. a chrome:// page); shown as a calm state, not an error. */
+  const [unsupported, setUnsupported] = useState('');
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<CaptureResponse>();
   const [hovered, setHovered] = useState(false);
@@ -47,9 +50,26 @@ export function Popup() {
 
   useEffect(() => {
     let cancelled = false;
+    const unwatchSignIn = browserSignInState.watch((value) => {
+      if (!cancelled) setSignInState(value);
+    });
+    void browserSignInState.getValue().then((value) => {
+      if (!cancelled) setSignInState(value);
+    });
+    const unwatchSettings = settings.watch(() => setAttempt((value) => value + 1));
+    return () => {
+      cancelled = true;
+      unwatchSignIn();
+      unwatchSettings();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       setError('');
+      setUnsupported('');
       try {
         const value = await settings.getValue();
         if (cancelled) return;
@@ -92,7 +112,9 @@ export function Popup() {
         setHtml(tabData.html);
         setPreviewWarning(tabData.warning);
       } catch (cause) {
-        if (!cancelled) setError(errorMessage(cause));
+        if (cancelled) return;
+        if (cause instanceof UnsupportedPageError) setUnsupported(cause.message);
+        else setError(errorMessage(cause));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -218,6 +240,16 @@ export function Popup() {
   const openOptions = () => {
     void browser.runtime.openOptionsPage();
   };
+  async function signIn() {
+    if (!config?.serverUrl && !DEFAULT_SERVER_URL) return openOptions();
+    setSignInState({ pending: true, error: '' });
+    try {
+      const response = await browser.runtime.sendMessage({ type: 'sign-in' });
+      if (!response?.ok) throw new Error(response?.error || 'Sign-in did not complete. Please try again.');
+    } catch (cause) {
+      setSignInState({ pending: false, error: errorMessage(cause) });
+    }
+  }
   const mod = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl';
   let domain = '';
   let path = '';
@@ -254,11 +286,33 @@ export function Popup() {
           <div className="state-mark">
             <Icon name="arrow" size={20} />
           </div>
-          <h1>Connect link-router</h1>
-          <p>Add your server URL and a device API key to save pages to Notion with tags and notes.</p>
+          <h1>Sign in to link-router</h1>
+          <p>Sign in once to save pages with tags and notes.</p>
+          {signInState.error && <p role="alert">{signInState.error}</p>}
           <div className="state-actions">
-            <button className="btn btn-primary btn-lg btn-block" onClick={openOptions}>
-              Set up link-router
+            <button
+              className="btn btn-primary btn-lg btn-block"
+              disabled={signInState.pending}
+              onClick={() => void signIn()}
+            >
+              {signInState.pending ? 'Waiting for sign-in…' : 'Sign in'}
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  } else if (unsupported) {
+    content = (
+      <div className="popup-body">
+        <section className="state">
+          <div className="state-mark">
+            <Icon name="globe" size={20} />
+          </div>
+          <h1>Nothing to save here</h1>
+          <p>{unsupported} Open a website, or right-click a link, and try again.</p>
+          <div className="state-actions">
+            <button className="btn btn-secondary btn-lg btn-block" onClick={() => window.close()}>
+              Close
             </button>
           </div>
         </section>

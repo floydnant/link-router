@@ -1,6 +1,6 @@
 # POC status and handoff
 
-Updated 2026-11-14. **The user has accepted the POC as working.** No additional
+Updated 2026-11-30. **The user has accepted the POC as working.** No additional
 implementation is required to finish this milestone. The ideas below are deferred
 work, not an active plan. Start a fresh thread by reading this file and `AGENTS.md`.
 
@@ -36,6 +36,14 @@ Unrelated destination properties, including Done, remain untouched.
   (renamed from `notion_user_id` in migration 0002). The operator configured
   WorkOS, migrated, deployed and linked the demo account; the user confirmed
   production sign-in works (2026-11-29).
+- Extension browser sign-in (2026-11-29; popup entry added 2026-11-30): **Sign in**
+  in the popup or options uses `launchWebAuthFlow` + PKCE to obtain its own device key after a consent
+  page (`/connect/extension`, migration 0003, `EXTENSION_IDS` var). The manifest `key`
+  fixes the unpacked extension id; it is a public client identifier, not publisher
+  authentication. The user confirmed browser sign-in/sign-out against production.
+  Popup-initiated sign-in runs in the background worker so it can save the key after
+  the popup closes; this entry path still needs a browser check. The device key page
+  links the signed Shortcut installers for copy-and-paste setup on iPhone.
 - Notion OAuth now only connects workspaces to a signed-in account (`/app/notion/connect`);
   its client credentials are still unconfigured, so the internal connection remains.
 - Source and support: https://github.com/floydnant/link-router.
@@ -53,8 +61,8 @@ will not appear automatically on another checkout or machine.
 
 - The user tested real saves through the extension and Shortcuts, including
   successful image previews, and accepted the overall POC as working.
-- The last refactor passed 70 server tests, 27 extension tests, two Python generator
-  checks, workspace typechecking, and the Chromium production build.
+- The sign-in changes passed 84 server tests, 57 extension tests, six Python
+  checks, workspace typechecking, formatting, and the Chromium production build.
 - The deployed API was tested with complete HTML from the reported Amazon product
   and Bandcamp album. Both returned correct titles and image URLs through Metascraper.
 - Earlier live checks verified an actual Notion delivery, duplicate detection,

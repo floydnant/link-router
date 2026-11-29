@@ -22,9 +22,10 @@ the URL is prefilled as `https://link-router.link-router-server.workers.dev`.
 Paste the raw device key, **without** `Bearer`. The workflow adds that prefix to
 its Authorization header. Do not enter the Notion integration token.
 
-The current private demo's device-key setup is in the ignored
-`.secrets/shortcut-setup.txt`. The public OAuth dashboard is not configured yet;
-there is no public signup or key-issuance flow for new users.
+Create a device key under Device API keys in the web app's Settings. The key page
+offers **Copy key** and links to these installers (from the repository's `main`
+branch), so on an iPhone you can copy the key, open a Shortcut and paste it into
+the import question. Sign-up is closed; an operator links new accounts.
 
 After import, use the app's Share menu with a URL or text containing a URL. The
 workflows take the first URL. Shortcuts can sync between Mac and iPhone through

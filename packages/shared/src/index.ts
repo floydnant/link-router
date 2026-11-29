@@ -114,6 +114,32 @@ export interface MeResponse {
   destinations: DestinationSummary[];
 }
 
+/**
+ * Browser sign-in for extensions (OAuth-style authorization code with PKCE S256).
+ * The extension opens `GET /connect/extension?redirect_uri&state&code_challenge&code_challenge_method=S256&name`
+ * with `chrome.identity.launchWebAuthFlow`. After the signed-in user approves, the server redirects to
+ * `redirect_uri?code=…&state=…` (or `?error=access_denied&state=…`). The one-time code expires after
+ * DEVICE_CODE_TTL_SECONDS and is exchanged without a Bearer key at `POST /api/v1/device-auth/token`.
+ */
+export const DEVICE_CODE_TTL_SECONDS = 300;
+export interface DeviceTokenRequest {
+  code: string;
+  /** The PKCE verifier whose SHA-256 (base64url) was sent as code_challenge. */
+  codeVerifier: string;
+  /** Must equal the redirect_uri used to start sign-in. */
+  redirectUri: string;
+}
+/** A new device API key for this browser, revocable under Device API keys in Settings. */
+export interface DeviceTokenResponse {
+  apiKey: string;
+  name: string;
+}
+
+/** POST /api/v1/sign-out revokes the calling device key; the client then forgets it. */
+export interface SignOutResponse {
+  revoked: true;
+}
+
 /** GET /api/v1/tags?destinationId=… (also supports ?format=text → newline-separated names) */
 export interface TagsResponse {
   destinationId: string;

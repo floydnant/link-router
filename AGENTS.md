@@ -35,6 +35,10 @@ https://github.com/floydnant/link-router.
   them with `scripts/link-account.py`. Notion OAuth attaches connections to the
   signed-in account and must never create accounts or sessions. Do not rebuild the
   `users` table in a migration: D1 enforces foreign keys and dropping it cascades.
+- Extension sign-in is an authorization code with PKCE via `launchWebAuthFlow`; it
+  yields an ordinary named device key. Redirects are allowed only to
+  `chromiumapp.org` ids in `EXTENSION_IDS`. Keep the manifest `key` so the id stays
+  fixed. Device keys must never sign in to the web UI.
 - Metadata extraction is centralized in `apps/server/src/metadata/extract.ts`.
   Use Metascraper with Amazon rules ahead of generic rules. The small adapter
   maps names to the shared contract and normalizes JSON-LD graphs inside arrays.
@@ -126,9 +130,13 @@ Use an existing secret via a private file when authorized; request new secrets
 through the secure input tool, not chat.
 
 `ENCRYPTION_KEY` protects stored Notion connections; do not rotate it casually.
-The ignored `.secrets/production.json` is its current backup. A fresh machine may
-not have any of these ignored files, so documentation is not proof that credentials
-are available there.
+The ignored `.secrets/production.json` is its current backup. The ignored
+`.secrets/extension-key.pem` is the private signing key behind the unpacked
+extension id; keep it private and never commit it. It is not used for browser
+sign-in. Before a first Chrome Web Store release, verify the Store-assigned id
+and public key instead of assuming the locally generated id will be retained.
+A fresh machine may not have any of these ignored files, so documentation is not
+proof that credentials are available there.
 
 Keep `ALLOW_DEV_LOGIN=false` on the public Worker and do not upload
 `DEV_NOTION_TOKEN`. The current demo account was provisioned by the operator with

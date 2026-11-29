@@ -9,19 +9,42 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   remove: vi.fn(),
   target: vi.fn(),
+  stored: { serverUrl: 'https://example.com', apiKey: 'test' },
+  signInState: { pending: false, error: '' },
+  watchSettings: undefined as undefined | (() => void),
+  watchSignIn: undefined as undefined | ((value: { pending: boolean; error: string }) => void),
+  sendMessage: vi.fn(),
+  openOptions: vi.fn(),
 }));
 vi.mock('wxt/browser', () => ({
   browser: {
     tabs: { get: mocks.get, remove: mocks.remove },
-    runtime: { openOptionsPage: vi.fn() },
+    runtime: { openOptionsPage: mocks.openOptions, sendMessage: mocks.sendMessage },
   },
 }));
 vi.mock('../lib/settings', () => ({
-  settings: { getValue: async () => ({ serverUrl: 'https://example.com', apiKey: 'test' }) },
-  isConfigured: () => true,
+  DEFAULT_SERVER_URL: '',
+  settings: {
+    getValue: async () => mocks.stored,
+    watch: (callback: () => void) => {
+      mocks.watchSettings = callback;
+      return vi.fn();
+    },
+  },
+  browserSignInState: {
+    getValue: async () => mocks.signInState,
+    watch: (callback: typeof mocks.watchSignIn) => {
+      mocks.watchSignIn = callback;
+      return vi.fn();
+    },
+  },
+  isConfigured: (value: typeof mocks.stored) => Boolean(value.serverUrl && value.apiKey),
   tagCache: async () => ({ getValue: async () => [], setValue: async () => {} }),
 }));
-vi.mock('../lib/capture-target', () => ({ loadCaptureTarget: mocks.target }));
+vi.mock('../lib/capture-target', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/capture-target')>()),
+  loadCaptureTarget: mocks.target,
+}));
 vi.mock('../lib/api', () => ({
   api: () => ({
     me: async () => ({ destinations: [{ id: 'd', name: 'Links', isDefault: true }] }),
@@ -35,6 +58,10 @@ let container: HTMLDivElement;
 let close: ReturnType<typeof vi.spyOn>;
 beforeEach(async () => {
   vi.useFakeTimers();
+  mocks.stored = { serverUrl: 'https://example.com', apiKey: 'test' };
+  mocks.signInState = { pending: false, error: '' };
+  mocks.sendMessage.mockReset().mockResolvedValue({ ok: true });
+  mocks.openOptions.mockClear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   mocks.capture.mockReset().mockResolvedValue({ status: 'delivered', destination: { name: 'Links' } });
   mocks.get.mockReset().mockResolvedValue({ id: 7, url: 'https://example.com/article' });
@@ -53,6 +80,52 @@ beforeEach(async () => {
   await act(async () => {
     root.render(createElement(Popup));
   });
+});
+
+async function signedOut() {
+  mocks.stored = { ...mocks.stored, apiKey: '' };
+  act(() => root.unmount());
+  root = createRoot(container);
+  await act(async () => root.render(createElement(Popup)));
+}
+it('starts sign-in directly from the popup, then reloads after the worker saves credentials', async () => {
+  await signedOut();
+  const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Sign in')!;
+  await act(async () => button.click());
+  expect(mocks.sendMessage).toHaveBeenCalledWith({ type: 'sign-in' });
+  expect(mocks.openOptions).not.toHaveBeenCalled();
+  expect(button.disabled).toBe(true);
+  expect(button.textContent).toBe('Waiting for sign-in…');
+  await act(async () => {
+    mocks.stored = { serverUrl: 'https://example.com', apiKey: 'lr_new' };
+    mocks.watchSettings!();
+    mocks.watchSignIn!({ pending: false, error: '' });
+  });
+  expect(container.querySelector('#title')).not.toBeNull();
+});
+it('shows an in-progress sign-in or cancellation when the popup is reopened', async () => {
+  mocks.signInState = { pending: true, error: '' };
+  await signedOut();
+  expect(container.textContent).toContain('Waiting for sign-in…');
+  await act(async () => mocks.watchSignIn!({ pending: false, error: 'Sign-in was cancelled.' }));
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Sign-in was cancelled.');
+  expect(container.textContent).toContain('Sign in');
+});
+it('shows a worker connection error and leaves sign-in available to retry', async () => {
+  await signedOut();
+  mocks.sendMessage.mockRejectedValueOnce(new Error('Worker unavailable.'));
+  const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Sign in')!;
+  await act(async () => button.click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Worker unavailable.');
+  expect(button.disabled).toBe(false);
+});
+it('opens setup if this build has no default or saved server', async () => {
+  mocks.stored = { serverUrl: '', apiKey: '' };
+  await signedOut();
+  const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Sign in')!;
+  await act(async () => button.click());
+  expect(mocks.openOptions).toHaveBeenCalledOnce();
+  expect(mocks.sendMessage).not.toHaveBeenCalled();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -148,4 +221,18 @@ it('saves with Enter when nothing is focused', async () => {
     );
   });
   expect(mocks.capture).toHaveBeenCalledTimes(1);
+});
+
+it('explains that browser pages cannot be saved instead of showing an account error', async () => {
+  const { UnsupportedPageError } = await import('../lib/capture-target');
+  mocks.target.mockReset().mockRejectedValue(new UnsupportedPageError('chrome:'));
+  act(() => root.unmount());
+  root = createRoot(container);
+  await act(async () => {
+    root.render(createElement(Popup));
+  });
+  expect(container.textContent).toContain('Nothing to save here');
+  expect(container.textContent).toContain('chrome:// pages can’t be saved');
+  expect(container.textContent).not.toContain('Couldn’t load your account');
+  expect(container.textContent).not.toContain('Retry');
 });

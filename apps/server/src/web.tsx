@@ -20,12 +20,20 @@ import {
   cookieOptions,
   LOGIN_STATE_COOKIE,
   NOTION_STATE_COOKIE,
+  RETURN_TO_COOKIE,
+  safeReturnTo,
 } from './auth';
+import {
+  parseExtensionAuthorization,
+  createDeviceCode,
+  createApiKey,
+  redirectWith,
+  type ExtensionAuthorization,
+} from './device-auth';
 import { exchangeToken, clientFor, NotionClient } from './notion';
 import { ALLOWED_TYPES, allows, autoMap, validMapping } from './mapping';
 import type { Mapping, Field } from './mapping';
 import { connectionFor, destinationFor, schemaFor } from './store';
-import { hash, newApiKey } from './crypto';
 export const web = new Hono<AppEnv>();
 const FIELD_LABELS: Partial<Record<Field, string>> = {
   title: 'Title',
@@ -160,6 +168,9 @@ web.get('/auth/login', (c) => {
     state,
   });
   setCookie(c, LOGIN_STATE_COOKIE, state, { ...cookieOptions(c.env), maxAge: 600 });
+  const returnTo = safeReturnTo(c.req.query('returnTo'));
+  if (returnTo) setCookie(c, RETURN_TO_COOKIE, returnTo, { ...cookieOptions(c.env), maxAge: 600 });
+  else deleteCookie(c, RETURN_TO_COOKIE, cookieOptions(c.env));
   return c.redirect(url);
 });
 web.get('/auth/callback', async (c) => {
@@ -202,7 +213,9 @@ web.get('/auth/callback', async (c) => {
     );
   }
   await startSession(c, userId, authSession);
-  return c.redirect('/app');
+  const returnTo = safeReturnTo(getCookie(c, RETURN_TO_COOKIE));
+  deleteCookie(c, RETURN_TO_COOKIE, cookieOptions(c.env));
+  return c.redirect(returnTo ?? '/app');
 });
 web.post('/auth/logout', async (c) => {
   const authSession = await endSession(c);
@@ -232,6 +245,85 @@ web.get('/auth/notion/callback', async (c) => {
   await saveConnection(c.env, user.id, token);
   return c.redirect('/app/settings');
 });
+// Extension browser sign-in: the consent page issues a one-time code to an allowed extension.
+function ConnectExtension({ request }: { request: ExtensionAuthorization }) {
+  return (
+    <form method="post" action="/connect/extension">
+      <input type="hidden" name="redirect_uri" value={request.redirectUri} />
+      <input type="hidden" name="state" value={request.state} />
+      <input type="hidden" name="code_challenge" value={request.codeChallenge} />
+      <input type="hidden" name="code_challenge_method" value="S256" />
+      <Panel
+        title="Connect this browser"
+        description="The extension gets its own device key. You can revoke it under Device API keys in Settings."
+        footer={
+          <div class="actions">
+            <button name="decision" value="deny" class="btn btn-secondary">
+              Cancel
+            </button>
+            <button name="decision" value="approve">
+              Connect browser
+            </button>
+          </div>
+        }
+      >
+        <div class="field">
+          <label for="name">Device name</label>
+          <input id="name" name="name" required maxlength={100} value={request.name} />
+        </div>
+      </Panel>
+    </form>
+  );
+}
+web.get('/connect/extension', async (c) => {
+  const request = parseExtensionAuthorization(c.env, c.req.query());
+  if (!request)
+    throw new AppError(
+      400,
+      'bad_request',
+      'This sign-in request is invalid. Start again from the extension.',
+    );
+  const user = await sessionUser(c);
+  if (!user) {
+    const here = new URL(c.req.url);
+    return c.redirect(
+      signInConfigured(c.env)
+        ? `/auth/login?returnTo=${encodeURIComponent(here.pathname + here.search)}`
+        : '/',
+    );
+  }
+  return c.html(
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title="Connect the extension"
+      intro={`Signed in as ${user.name || user.email || 'your account'}. Only continue if you started this from the link-router extension.`}
+      loggedIn
+    >
+      <ConnectExtension request={request} />
+    </Layout>,
+  );
+});
+web.post('/connect/extension', async (c) => {
+  const form = Object.fromEntries(
+    Object.entries(await c.req.parseBody()).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? value : undefined,
+    ]),
+  );
+  const request = parseExtensionAuthorization(c.env, form);
+  if (!request)
+    throw new AppError(
+      400,
+      'bad_request',
+      'This sign-in request is invalid. Start again from the extension.',
+    );
+  const user = await sessionUser(c);
+  if (!user) return c.redirect('/');
+  if (form.decision !== 'approve')
+    return c.redirect(redirectWith(request.redirectUri, { error: 'access_denied', state: request.state }));
+  const code = await createDeviceCode(c.env, user.id, request);
+  return c.redirect(redirectWith(request.redirectUri, { code, state: request.state }));
+});
 web.get('/auth/dev', async (c) => {
   if (c.env.ALLOW_DEV_LOGIN !== 'true' || !c.env.DEV_NOTION_TOKEN) return c.notFound();
   const bot = await new NotionClient(c.env.DEV_NOTION_TOKEN).request<{
@@ -252,7 +344,14 @@ web.get('/auth/dev', async (c) => {
 });
 web.use('/app/*', async (c, next) => {
   const user = await sessionUser(c);
-  if (!user) return c.redirect('/');
+  if (!user) {
+    const here = new URL(c.req.url);
+    return c.redirect(
+      signInConfigured(c.env) && c.req.method === 'GET'
+        ? `/auth/login?returnTo=${encodeURIComponent(here.pathname + here.search)}`
+        : '/',
+    );
+  }
   c.set('user', user);
   await next();
 });
@@ -440,6 +539,37 @@ web.get('/help/extension', (c) =>
     </Layout>,
   ),
 );
+const SHORTCUTS = [
+  ['Save with device preview', 'Fetches the page on your device for the best preview.'],
+  ['Save to link-router', 'Sends just the link; the server fetches the preview.'],
+  ['Save with tags', 'Lets you pick tags and add a note before saving.'],
+] as const;
+/** Signed installers from the repository; their import question asks for a device key. */
+function ShortcutInstallers({ githubUrl }: { githubUrl?: string }) {
+  if (!githubUrl) return null;
+  return (
+    <section class="stack" aria-labelledby="shortcut-installers">
+      <h3 id="shortcut-installers">Install a Shortcut</h3>
+      <p>Open one on your iPhone, iPad or Mac and paste the device key when Shortcuts asks for it.</p>
+      <ul class="rows">
+        {SHORTCUTS.map(([name, description]) => (
+          <li>
+            <a
+              class="row-link"
+              href={`${githubUrl}/raw/main/apps/shortcuts/${encodeURIComponent(name)}.shortcut`}
+            >
+              <span class="row-main">
+                <span class="row-title">{name}</span>
+                <span class="row-meta">{description}</span>
+              </span>
+              <Icon name="external" />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 web.get('/help/shortcuts', (c) =>
   c.html(
     <Layout
@@ -449,7 +579,17 @@ web.get('/help/shortcuts', (c) =>
       active="shortcuts"
     >
       <Panel
-        title="Build a Shortcut"
+        title="Install"
+        description={
+          <>
+            Create a device key in <a href="/app/settings">Settings</a> first; the key page links these too.
+          </>
+        }
+      >
+        <ShortcutInstallers githubUrl={c.env.GITHUB_URL} />
+      </Panel>
+      <Panel
+        title="Build your own"
         description={
           <>
             See <code>docs/shortcuts.md</code> in the project repository for the complete Share Sheet guide.
@@ -712,12 +852,7 @@ web.post('/app/keys', async (c) => {
     name = String(form.name ?? '').trim();
   if (!name || name.length > 100)
     throw new AppError(400, 'bad_request', 'Enter a device name, up to 100 characters.');
-  const key = newApiKey();
-  await c.env.DB.prepare(
-    'INSERT INTO api_keys (id,user_id,name,prefix,key_hash,created_at) VALUES (?,?,?,?,?,?)',
-  )
-    .bind(id('key'), c.get('user').id, name, key.slice(0, 8), await hash(key), now())
-    .run();
+  const key = await createApiKey(c.env, c.get('user').id, name);
   return c.html(
     <Layout
       githubUrl={c.env.GITHUB_URL}
@@ -745,6 +880,7 @@ web.post('/app/keys', async (c) => {
             Copy key
           </button>
         </div>
+        <ShortcutInstallers githubUrl={c.env.GITHUB_URL} />
       </Panel>
     </Layout>,
   );

@@ -19,13 +19,43 @@ building. The build-time value pre-fills the server URL on a fresh installation.
 
 1. Open `arc://extensions` or `chrome://extensions` and enable **Developer mode**.
 2. Click **Load unpacked** and choose `apps/extension/.output/chrome-mv3`.
-3. Open the extension's **Options**, enter your server's base URL (without
-   `/api/v1`) and a device API key created on the server dashboard.
-4. **Test connection** to see your account and destinations. Choose a default
-   destination or follow the server's default, then **Save settings**.
+3. Open the extension's popup and choose **Sign in**. Sign in on the server
+   if asked, check the device name and choose **Connect browser**. The extension
+   receives its own device key (revocable under Device API keys in the server's
+   Settings) and saves it; there is nothing else to save or test.
+4. Reopen the popup to save a link. In **Options**, optionally choose where links
+   are saved by default. The choice saves immediately.
+
+Sign-in finishes in the background even when the toolbar popup closes. Reopening
+the popup shows a pending sign-in or any error. Builds without a default or saved
+server open Options first so you can enter the server URL.
+
+The sign-in page uses the build's default server (`WXT_DEFAULT_SERVER_URL`); choose
+**Use a custom server** for another one, or **Use a device API key** to paste a key
+created in the server's Settings. **Sign out** revokes this browser's key on the
+server (`POST /api/v1/sign-out`) and forgets it locally, even if the server is
+unreachable. If the key is revoked elsewhere, the options page returns to the
+signed-out state.
+
+Browser sign-in uses `chrome.identity.launchWebAuthFlow` with an authorization code
+and PKCE (S256). The server only redirects to the extension's `chromiumapp.org` URL
+when its id is listed in the Worker's `EXTENSION_IDS`. The manifest's `key` fixes
+the unpacked id to `bpcbfigggekpkcpdmcopijkaiecdcpec`. This is a public client
+identifier, not proof of who wrote the extension: another unpacked extension can
+copy the key. Account access requires server sign-in and **Connect browser**
+approval. PKCE binds the resulting code to the verifier created by that sign-in
+attempt; it does not authenticate the extension's publisher.
+
+The matching private key (`.secrets/extension-key.pem`, ignored) is only needed
+when signing packages with that key, not for unpacked builds or browser sign-in.
+Before publishing, verify the Web Store-assigned id and public key, update the
+manifest and server allowlist if needed, and retain support for existing installs.
+Do not assume a first Store upload will preserve the locally generated id. See
+Chrome's [consistent ID guide](https://developer.chrome.com/docs/extensions/reference/manifest/key).
+If a Chromium browser does not support `launchWebAuthFlow`, use the manual key.
 
 Add a Notion destination on the server dashboard first. No server host permission
-is requested; API calls use the server's permissive CORS. The API key and settings
+is requested (the `identity` permission is only for browser sign-in); API calls use the server's permissive CORS. The API key and settings
 are in local extension storage, not browser sync. Tag caches are separated by
 server, credential, and destination.
 

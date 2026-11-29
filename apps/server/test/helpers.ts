@@ -77,6 +77,7 @@ export function database() {
     ALLOW_DEV_LOGIN: 'false',
     WORKOS_CLIENT_ID: 'client_workos',
     WORKOS_API_KEY: 'sk_test_workos',
+    EXTENSION_IDS: 'abcdefghijklmnopabcdefghijklmnop',
   };
   return { env, sqlite };
 }

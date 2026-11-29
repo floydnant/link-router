@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadCaptureTarget } from '../lib/capture-target';
+import { loadCaptureTarget, UnsupportedPageError } from '../lib/capture-target';
 
 describe('full HTML capture and preview', () => {
   it('sends the loaded page HTML to the shared extractor and keeps it for saving', async () => {
@@ -41,6 +41,23 @@ describe('full HTML capture and preview', () => {
     const result = await loadCaptureTarget('', deps);
     expect(result).toMatchObject({ title: 'Fallback', html: '<title>Full page</title>' });
     expect(result.warning).toContain('Could not load');
+  });
+  it('reports browser pages and tabs without a URL as unsupported, without previewing', async () => {
+    for (const tab of [
+      { id: 1, url: 'chrome://extensions/' },
+      { id: 2 },
+      { id: 3, url: 'file:///tmp/a.html' },
+    ]) {
+      const deps = { tab: vi.fn().mockResolvedValue(tab), snapshot: vi.fn(), preview: vi.fn() };
+      await expect(loadCaptureTarget('', deps)).rejects.toBeInstanceOf(UnsupportedPageError);
+      expect(deps.preview).not.toHaveBeenCalled();
+    }
+    const deps = {
+      tab: vi.fn().mockResolvedValue({ id: 1, url: 'chrome://newtab/' }),
+      snapshot: vi.fn(),
+      preview: vi.fn(),
+    };
+    await expect(loadCaptureTarget('', deps)).rejects.toThrow('chrome:// pages can’t be saved');
   });
   it('can still preview a link if its source tab is closed', async () => {
     const deps = {

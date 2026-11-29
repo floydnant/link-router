@@ -9,6 +9,11 @@ import { AppError } from './errors';
 export const SESSION_COOKIE = 'lr_session';
 export const LOGIN_STATE_COOKIE = 'lr_login_state';
 export const NOTION_STATE_COOKIE = 'lr_oauth_state';
+export const RETURN_TO_COOKIE = 'lr_return_to';
+/** A same-site path to continue at after sign-in; anything else (absolute or protocol-relative) is dropped. */
+export function safeReturnTo(value: string | undefined): string | null {
+  return value && value.length <= 2000 && /^\/(?![/\\])/.test(value) && !/[\\\s]/.test(value) ? value : null;
+}
 export const cookieOptions = (env: Bindings) => ({
   httpOnly: true,
   secure: new URL(env.PUBLIC_URL).protocol === 'https:',
@@ -107,7 +112,7 @@ export async function endSession(c: Context<AppEnv>): Promise<string | null> {
   await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session).run();
   return row?.auth_session_id ?? null;
 }
-export async function apiUser(c: Context<AppEnv>): Promise<User> {
+export async function apiUser(c: Context<AppEnv>): Promise<User & { api_key_id: string }> {
   const match = /^Bearer (lr_[a-z2-7]{32})$/i.exec(c.req.header('Authorization') ?? '');
   if (!match) throw new AppError(401, 'unauthorized', 'A valid Bearer API key is required.');
   const row = await c.env.DB.prepare(

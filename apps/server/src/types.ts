@@ -8,6 +8,8 @@ export interface Bindings {
   ALLOW_DEV_LOGIN: string;
   WORKOS_CLIENT_ID?: string;
   WORKOS_API_KEY?: string;
+  /** Comma-separated extension ids allowed to use browser sign-in. */
+  EXTENSION_IDS?: string;
   DEV_NOTION_TOKEN?: string;
 }
 export interface User {
@@ -41,7 +43,7 @@ export interface Destination {
   schema_fetched_at: string | null;
   is_default: number;
 }
-export type AppEnv = { Bindings: Bindings; Variables: { user: User } };
+export type AppEnv = { Bindings: Bindings; Variables: { user: User; apiKeyId: string } };
 export const now = () => new Date().toISOString();
 export const id = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${crypto.randomUUID().replaceAll('-', '')}`;

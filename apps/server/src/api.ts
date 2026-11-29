@@ -2,11 +2,13 @@ import { Hono } from 'hono';
 import { MAX_API_BODY_BYTES } from '@link-router/shared';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
-import type { MeResponse, TagsResponse } from '@link-router/shared';
+import type { DeviceTokenResponse, MeResponse, SignOutResponse, TagsResponse } from '@link-router/shared';
 import type { AppEnv, Destination } from './types';
+import { now } from './types';
 import { apiUser } from './auth';
 import { AppError, errorBody } from './errors';
-import { captureSchema, previewSchema } from './validation';
+import { captureSchema, deviceTokenSchema, previewSchema } from './validation';
+import { redeemDeviceCode } from './device-auth';
 import { resolveMetadata } from './metadata/fetch';
 import { capture } from './capture';
 import { destinationFor, connectionFor, schemaFor } from './store';
@@ -30,9 +32,28 @@ api.use(
     onError: (c) => c.json(errorBody('bad_request', 'Request body is too large.'), 413),
   }),
 );
+// Browser sign-in has no device key yet: it trades a one-time code for one. Registered before the
+// Bearer middleware so that middleware never runs for this route.
+api.post('/device-auth/token', async (c) => {
+  const parsed = deviceTokenSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw new AppError(400, 'bad_request', 'Invalid sign-in code request.');
+  const result = await redeemDeviceCode(c.env, parsed.data);
+  if (!result)
+    throw new AppError(400, 'bad_request', 'This sign-in code is invalid or expired. Sign in again.');
+  return c.json(result satisfies DeviceTokenResponse);
+});
 api.use('*', async (c, next) => {
-  c.set('user', await apiUser(c));
+  const user = await apiUser(c);
+  c.set('user', user);
+  c.set('apiKeyId', user.api_key_id);
   await next();
+});
+// Signing out of a client revokes only the key it is using; other devices keep working.
+api.post('/sign-out', async (c) => {
+  await c.env.DB.prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
+    .bind(now(), c.get('apiKeyId'))
+    .run();
+  return c.json({ revoked: true } satisfies SignOutResponse);
 });
 api.get('/me', async (c) => {
   const user = c.get('user');

@@ -1,6 +1,9 @@
 import { storage } from 'wxt/utils/storage';
 import type { TagsResponse } from '@link-router/shared';
 
+/** The server this build signs in to unless the user chooses a custom one. */
+export const DEFAULT_SERVER_URL: string = import.meta.env.WXT_DEFAULT_SERVER_URL ?? '';
+
 export interface Settings {
   serverUrl: string;
   apiKey: string;
@@ -9,11 +12,17 @@ export interface Settings {
 
 export const settings = storage.defineItem<Settings>('local:settings', {
   fallback: {
-    serverUrl: import.meta.env.WXT_DEFAULT_SERVER_URL ?? '',
+    serverUrl: DEFAULT_SERVER_URL,
     apiKey: '',
     defaultDestinationId: '',
   },
 });
+
+/** Survives the toolbar popup closing while the background worker finishes sign-in. */
+export const browserSignInState = storage.defineItem<{ pending: boolean; error: string }>(
+  'session:browser-sign-in',
+  { fallback: { pending: false, error: '' } },
+);
 
 export function isConfigured(value: Settings): boolean {
   return Boolean(value.serverUrl.trim() && value.apiKey.trim());

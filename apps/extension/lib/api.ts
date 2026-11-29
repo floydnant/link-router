@@ -5,6 +5,9 @@ import type {
   MeResponse,
   TagsResponse,
   ClientMetadata,
+  DeviceTokenRequest,
+  DeviceTokenResponse,
+  SignOutResponse,
 } from '@link-router/shared';
 import type { Settings } from './settings';
 
@@ -27,45 +30,54 @@ export class ApiError extends Error {
   }
 }
 
-export function api(config: Pick<Settings, 'serverUrl' | 'apiKey'>) {
-  async function request<T>(path: string, body?: CaptureRequest): Promise<T> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000);
-    try {
-      const response = await fetch(`${normalizeServerUrl(config.serverUrl)}/api/v1${path}`, {
-        method: body ? 'POST' : 'GET',
-        headers: {
-          Authorization: `Bearer ${config.apiKey.trim()}`,
-          Accept: 'application/json',
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        credentials: 'omit',
-        signal: controller.signal,
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      const data: unknown = await response.json().catch(() => undefined);
-      if (!response.ok) {
-        const error = (data as ApiErrorBody | undefined)?.error;
-        throw new ApiError(
-          error?.message ?? `Server returned ${response.status}. Check your server URL and try again.`,
-          response.status,
-          error?.code,
-        );
-      }
-      if (!data || typeof data !== 'object') throw new Error('The server returned an invalid JSON response.');
-      return data as T;
-    } catch (error) {
-      if (controller.signal.aborted)
-        throw new Error('The server took too long to respond. Please try again.');
-      if (error instanceof TypeError)
-        throw new Error('Could not reach the server. Check the URL and your connection.');
-      throw error;
-    } finally {
-      clearTimeout(timeout);
+/** Calls /api/v1; without an API key only public routes (browser sign-in) can succeed. */
+async function send<T>(serverUrl: string, path: string, apiKey?: string, body?: object): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const response = await fetch(`${normalizeServerUrl(serverUrl)}/api/v1${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        ...(apiKey ? { Authorization: `Bearer ${apiKey.trim()}` } : {}),
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      credentials: 'omit',
+      signal: controller.signal,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const data: unknown = await response.json().catch(() => undefined);
+    if (!response.ok) {
+      const error = (data as ApiErrorBody | undefined)?.error;
+      throw new ApiError(
+        error?.message ?? `Server returned ${response.status}. Check your server URL and try again.`,
+        response.status,
+        error?.code,
+      );
     }
+    if (!data || typeof data !== 'object') throw new Error('The server returned an invalid JSON response.');
+    return data as T;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('The server took too long to respond. Please try again.');
+    if (error instanceof TypeError)
+      throw new Error('Could not reach the server. Check the URL and your connection.');
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
+}
+
+/** Trades a browser sign-in code for this browser's own device key. */
+export const exchangeDeviceCode = (serverUrl: string, body: DeviceTokenRequest) =>
+  send<DeviceTokenResponse>(serverUrl, '/device-auth/token', undefined, body);
+
+export function api(config: Pick<Settings, 'serverUrl' | 'apiKey'>) {
+  const request = <T>(path: string, body?: CaptureRequest) =>
+    send<T>(config.serverUrl, path, config.apiKey, body);
   return {
     me: () => request<MeResponse>('/me'),
+    /** Revokes this browser's device key on the server. */
+    signOut: () => send<SignOutResponse>(config.serverUrl, '/sign-out', config.apiKey, {}),
     tags: (destinationId: string) =>
       request<TagsResponse>(`/tags?destinationId=${encodeURIComponent(destinationId)}`),
     capture: (body: CaptureRequest) => request<CaptureResponse>('/captures', body),

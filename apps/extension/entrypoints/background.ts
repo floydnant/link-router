@@ -1,8 +1,40 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { errorMessage } from '../lib/api';
+import { api, errorMessage, normalizeServerUrl } from '../lib/api';
+import { browserSignInState, DEFAULT_SERVER_URL, settings } from '../lib/settings';
+import { signInWithBrowser } from '../lib/sign-in';
 
 export default defineBackground(() => {
+  // Opening the auth window closes the toolbar popup. Own the whole flow here,
+  // including saving the key, so it finishes without the originating view.
+  let signIn: Promise<void> | undefined;
+  async function connectBrowser() {
+    await browserSignInState.setValue({ pending: true, error: '' });
+    try {
+      const config = await settings.getValue();
+      const serverUrl = normalizeServerUrl(config.serverUrl || DEFAULT_SERVER_URL);
+      const { apiKey } = await signInWithBrowser(serverUrl);
+      const next = { serverUrl, apiKey, defaultDestinationId: '' };
+      await api(next).me();
+      await settings.setValue(next);
+      await browserSignInState.setValue({ pending: false, error: '' });
+    } catch (cause) {
+      await browserSignInState.setValue({ pending: false, error: errorMessage(cause) });
+      throw cause;
+    }
+  }
+  browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type !== 'sign-in') return;
+    signIn ??= connectBrowser().finally(() => {
+      signIn = undefined;
+    });
+    void signIn.then(
+      () => sendResponse({ ok: true }),
+      (cause) => sendResponse({ ok: false, error: errorMessage(cause) }),
+    );
+    return true;
+  });
+
   browser.runtime.onInstalled.addListener(() => {
     void browser.contextMenus.removeAll().then(() => {
       browser.contextMenus.create({

@@ -116,6 +116,10 @@ Web pages use WorkOS AuthKit only to identify the person signing in. After the c
 
    The script runs `wrangler d1 execute` and refuses identifiers containing anything but letters, digits, `_` and `-`. It does not move a reference that is already linked to another account. Sign in again afterwards. Each sign-in refreshes the account's name, email and avatar from WorkOS.
 
+### Extension browser sign-in
+
+The extension's **Sign in** opens `/connect/extension`. Signed-out users go through WorkOS sign-in and return to a consent page; approving creates a one-time code (5 minutes, only its hash stored, migration 0003) that the extension exchanges at `POST /api/v1/device-auth/token` with its PKCE verifier for a new named device key. Redirects go only to `https://<id>.chromiumapp.org/` for ids in the `EXTENSION_IDS` var of `wrangler.jsonc` (comma-separated). The repository's unpacked extension id is fixed by its manifest key; this is a public client identifier, not publisher authentication. Add another id only for a deliberately different build, and verify the Store-assigned id before publishing.
+
 ## 4. Create the public Notion OAuth integration (connecting workspaces)
 
 This step lets signed-in users connect their own Notion workspaces. It is not a sign-in method. An operator-provisioned internal connection keeps working without it.

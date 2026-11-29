@@ -6,6 +6,11 @@ const webUrl = z
   .string()
   .max(8000)
   .refine((value) => !!httpUrl(value), 'Expected an absolute HTTP(S) URL without credentials');
+export const deviceTokenSchema = z.object({
+  code: z.string().min(16).max(200),
+  codeVerifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
+  redirectUri: z.string().max(200),
+});
 const metadata: z.ZodType<ClientMetadata> = z.object({
   title: z.string().max(10000).optional(),
   originalTitle: z.string().max(10000).optional(),
