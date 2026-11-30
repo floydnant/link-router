@@ -72,11 +72,13 @@ page, or remove the specific test page before testing delivery again.
 
 ## Generate and sign
 
-Requirements: Python 3 and a Mac with a working Apple Shortcuts command-line tool.
+Python 3 can generate and check the sources on Linux or macOS. Signing requires an authorized Mac with a working Apple Shortcuts command-line tool.
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_*.py'
-python3 scripts/generate-shortcuts.py
+python3 scripts/generate-shortcuts.py --check
+
+# After changing a workflow, run on the signing Mac
 python3 scripts/generate-shortcuts.py --sign
 ```
 
@@ -84,6 +86,8 @@ python3 scripts/generate-shortcuts.py --sign
 - `.shortcut` files are signed, importable packages. Use these to install.
 - Change `scripts/generate-shortcuts.py`, then regenerate; do not patch generated
   files by hand. Preserve import questions and keep templates credential-free.
+- After all three signatures succeed, the generator writes `signed-sources.json` with the SHA-256 of the `.wflow` used for each installer.
+- `--check` regenerates sources in a temporary directory, compares their bytes with the checked-in files, checks installer presence and verifies the recorded source hashes. CI runs this check on Linux. On pull requests it also checks that each changed source has a corresponding installer change. It does not validate Apple signatures or exercise Shortcuts.
 - `--server URL` changes the default server and `--out DIR` selects an output folder.
 - Signing uses `shortcuts sign --mode anyone` through iCloud. No developer signing
   certificate was needed. Never embed private keys in a workflow sent for signing.
@@ -93,7 +97,7 @@ python3 scripts/generate-shortcuts.py --sign
 The local Mac's `/usr/bin/shortcuts` has been killed even for `--help`. Signing
 worked on a second, already authorized Mac. When using that machine, copy only the
 credential-free generator, generate/sign there with an explicit `--out` directory,
-and copy all resulting `.shortcut` files back to `apps/shortcuts`. Do not depend on
+and copy the resulting `.wflow` files, `.shortcut` installers and `signed-sources.json` back to `apps/shortcuts` together. Run `--check` before committing them. Do not depend on
 an old `/tmp` directory existing. See `AGENTS.md` for the variable-encoding pitfalls
 and `docs/project-status.md` for the verification boundary.
 
