@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import app from '../src/index';
+import { app } from '../src/index';
 import { pkceChallenge } from '../src/device-auth';
 import { database, seed, seedKey, apiKey } from './helpers';
 import { hash } from '../src/crypto';

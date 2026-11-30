@@ -1,15 +1,15 @@
 import type { CaptureRequest, CaptureResponse } from '@link-router/shared';
-import type { Bindings, Destination } from './types';
+import type { Bindings } from './types';
 import { id, now } from './types';
 import { AppError } from './errors';
 import { cleanUrl, normalizeUrl } from './url';
-import { normalizeTags, buildPagePayload } from './mapping';
-import type { Mapping } from './mapping';
+import { normalizeTags } from './mapping';
+import { deliverPage, markDelivered, markFailed } from './delivery';
 import { resolveMetadata } from './metadata/fetch';
 import type { Fetcher } from './metadata/fetch';
-import { clientFor, NotionClient, NotionError } from './notion';
+import { clientFor, NotionClient, NotionError, transientNotionError } from './notion';
 import type { NotionPage } from './notion';
-import { destinationFor, connectionFor, schemaFor } from './store';
+import { destinationFor, connectionFor } from './store';
 
 /**
  * Records the capture first, then delivers it to one destination. Every outcome
@@ -31,11 +31,11 @@ export async function capture(
     tags: normalizeTags(input.tags ?? []),
   };
   const normalized = normalizeUrl(input.url);
-  await env.DB.prepare(
-    `INSERT INTO captures (id, user_id, url, normalized_url, title, note, tags_json, source, metadata_json, status, created_at)
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO captures (id, user_id, url, normalized_url, title, note, tags_json, source, metadata_json, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-  )
-    .bind(
+    ).bind(
       captureId,
       userId,
       request.url,
@@ -46,76 +46,49 @@ export async function capture(
       request.source,
       JSON.stringify(request.metadata ?? {}),
       timestamp,
-    )
-    .run();
-
-  let destination: Destination | undefined;
-  let attempts = 0;
+    ),
+    env.DB.prepare(
+      `INSERT INTO deliveries (id, capture_id, status, created_at, updated_at)
+      VALUES (?, ?, 'pending', ?, ?)`,
+    ).bind(deliveryId, captureId, timestamp, timestamp),
+  ]);
+  const attempt = { captureId, deliveryId, attempts: 1 };
+  const saveMetadata = async () => {
+    const metadata = await resolveMetadata(request, fetcher);
+    await env.DB.prepare('UPDATE captures SET title = ?, metadata_json = ? WHERE id = ?')
+      .bind(metadata.title ?? request.url, JSON.stringify(metadata), captureId)
+      .run();
+    return metadata;
+  };
   try {
-    destination = await destinationFor(env, userId, request.destinationId);
+    const destination = await destinationFor(env, userId, request.destinationId);
+    await env.DB.prepare('UPDATE deliveries SET destination_id = ? WHERE id = ?')
+      .bind(destination.id, deliveryId)
+      .run();
     const connection = await connectionFor(env, userId, destination.connection_id);
     const client = await clientFor(env, connection, fetcher);
 
     // Duplicate check before fetching metadata: a re-save shouldn't pay for a page fetch.
     const duplicate = request.allowDuplicate
       ? undefined
-      : await findExistingPage(env, client, userId, normalized, destination.id);
+      : await findExistingPage(env, client, userId, normalized, destination.id).catch(async (error) => {
+          // A transient lookup failure can be retried after the device HTML is gone.
+          if (transientNotionError(error)) await saveMetadata();
+          throw error;
+        });
 
     let page: NotionPage;
     let title: string;
     if (duplicate) {
+      attempt.attempts = 0;
       page = duplicate.page;
       title = request.title ?? duplicate.title ?? request.url;
     } else {
-      const metadata = await resolveMetadata(request, fetcher);
+      const metadata = await saveMetadata();
       title = metadata.title ?? request.url;
-      await env.DB.prepare('UPDATE captures SET title = ?, metadata_json = ? WHERE id = ?')
-        .bind(title, JSON.stringify(metadata), captureId)
-        .run();
-      const mapping = JSON.parse(destination.mapping_json) as Mapping;
-      const build = async (forceSchema: boolean) =>
-        buildPagePayload(
-          destination!.notion_data_source_id,
-          mapping,
-          await schemaFor(env, destination!, client, forceSchema),
-          request,
-          metadata,
-        );
-      attempts++;
-      try {
-        page = await client.createPage(await build(false));
-      } catch (error) {
-        if (!(error instanceof NotionError && error.code === 'validation_error')) throw error;
-        // Either the schema changed under us or Notion rejected an external image URL.
-        // Retry once with a fresh schema and without the external images.
-        attempts++;
-        const { icon: _icon, ...payload } = await build(true);
-        page = await client.createPage({
-          ...payload,
-          children: (payload.children as { type: string }[]).filter((block) => block.type !== 'image'),
-        });
-      }
+      page = await deliverPage(env, destination, client, request, metadata, attempt, false);
     }
-
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO deliveries (id, capture_id, destination_id, status, external_id, external_url, duplicate_of, attempts, created_at, updated_at)
-         VALUES (?, ?, ?, 'delivered', ?, ?, ?, ?, ?, ?)`,
-      ).bind(
-        deliveryId,
-        captureId,
-        destination.id,
-        page.id,
-        page.url,
-        duplicate?.deliveryId ?? null,
-        attempts,
-        timestamp,
-        now(),
-      ),
-      env.DB.prepare(
-        "UPDATE captures SET status = 'delivered', title = COALESCE(title, ?) WHERE id = ?",
-      ).bind(title, captureId),
-    ]);
+    await markDelivered(env, attempt, page, title, duplicate?.deliveryId);
     return {
       id: captureId,
       status: 'delivered',
@@ -126,24 +99,15 @@ export async function capture(
       pageUrl: page.url,
     };
   } catch (error) {
-    const known = error instanceof AppError || error instanceof NotionError;
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO deliveries (id, capture_id, destination_id, status, error, attempts, created_at, updated_at)
-         VALUES (?, ?, ?, 'failed', ?, ?, ?, ?)`,
-      ).bind(
-        deliveryId,
-        captureId,
-        destination?.id ?? null,
-        known ? error.message : `Internal error: ${error instanceof Error ? error.name : 'unknown'}`,
-        attempts,
-        timestamp,
-        now(),
-      ),
-      env.DB.prepare("UPDATE captures SET status = 'failed' WHERE id = ?").bind(captureId),
-    ]);
+    const next = await markFailed(env, attempt, error);
     if (error instanceof AppError) throw new AppError(error.status, error.code, error.message, captureId);
-    if (error instanceof NotionError) throw new AppError(502, 'upstream_error', error.message, captureId);
+    if (error instanceof NotionError)
+      throw new AppError(
+        502,
+        'upstream_error',
+        next ? error.message + ' Delivery will be retried automatically.' : error.message,
+        captureId,
+      );
     throw error; // A bug, not an upstream problem: surface as 500.
   }
 }

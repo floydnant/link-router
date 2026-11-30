@@ -10,10 +10,45 @@ export class NotionError extends Error {
     public status: number,
     public code: string,
     message: string,
+    public retryAfterMs = 0,
   ) {
     super(message);
   }
 }
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get('Retry-After');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(ms) ? Math.max(ms, 0) : undefined;
+}
+
+export function transientNotionError(error: unknown): error is NotionError {
+  return (
+    error instanceof NotionError && (error.status === 429 || (error.status >= 500 && error.status < 600))
+  );
+}
+
+// Upstream bodies are untrusted. Only recognized machine codes can enter history or logs.
+const knownCodes = new Set([
+  'invalid_json',
+  'invalid_request_url',
+  'invalid_request',
+  'invalid_grant',
+  'validation_error',
+  'missing_version',
+  'unauthorized',
+  'restricted_resource',
+  'object_not_found',
+  'conflict_error',
+  'rate_limited',
+  'internal_server_error',
+  'bad_gateway',
+  'service_unavailable',
+  'database_connection_unavailable',
+  'gateway_timeout',
+]);
+
 async function send(fetcher: Fetcher, url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetcher(url, init);
@@ -64,7 +99,8 @@ export async function exchangeToken(
     throw new NotionError(
       response.status,
       'oauth_failed',
-      `Notion authorization failed (${response.status}). Reconnect Notion.`,
+      `Notion authorization failed (${response.status}).`,
+      retryAfter(response),
     );
   const token = await parse<OAuthToken>(response);
   if (!token.access_token)
@@ -103,7 +139,8 @@ export class NotionClient {
           try {
             this.token = await this.options.refresh();
             continue;
-          } catch {
+          } catch (error) {
+            if (!(error instanceof NotionError) || transientNotionError(error)) throw error;
             await this.options.needsReauth?.();
             throw new NotionError(401, 'unauthorized', 'Notion authorization expired. Reconnect Notion.');
           }
@@ -112,13 +149,9 @@ export class NotionClient {
         throw new NotionError(401, 'unauthorized', 'Notion authorization expired. Reconnect Notion.');
       }
       if (response.status === 429 && !retriedRateLimit) {
-        const retry = response.headers.get('Retry-After') ?? '1';
-        const numeric = Number(retry);
-        const delay = Number.isFinite(numeric)
-          ? Math.max(0, numeric * 1000)
-          : Math.max(0, Date.parse(retry) - Date.now());
+        const delay = response.headers.has('Retry-After') ? retryAfter(response) : 1000;
         // Don't hold a capture open for an arbitrarily long upstream rate limit.
-        if (Number.isFinite(delay) && delay <= 30000) {
+        if (delay !== undefined && delay <= 30000) {
           retriedRateLimit = true;
           await response.body?.cancel();
           await (this.options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(delay);
@@ -127,10 +160,12 @@ export class NotionClient {
       }
       if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as { code?: string };
+        const code = data?.code && knownCodes.has(data.code) ? data.code : 'notion_error';
         throw new NotionError(
           response.status,
-          data.code ?? 'notion_error',
-          `Notion request failed (${response.status}${data.code ? `, ${data.code}` : ''}).`,
+          code,
+          `Notion request failed (${response.status}, ${code}).`,
+          retryAfter(response),
         );
       }
       return parse<T>(response);
@@ -159,6 +194,23 @@ export class NotionClient {
   }
   page(id: string): Promise<NotionPage> {
     return this.request(`/pages/${encodeURIComponent(id)}`);
+  }
+  async pageForUrl(dataSourceId: string, property: string, url: string): Promise<NotionPage | undefined> {
+    let cursor: string | undefined;
+    do {
+      const result = await this.request<{
+        results: NotionPage[];
+        has_more: boolean;
+        next_cursor: string | null;
+      }>(`/data_sources/${encodeURIComponent(dataSourceId)}/query`, 'POST', {
+        filter: { property, url: { equals: url } },
+        ...(cursor ? { start_cursor: cursor } : {}),
+      });
+      const page = result.results.find((page) => !page.in_trash);
+      if (page) return page;
+      cursor = result.has_more ? (result.next_cursor ?? undefined) : undefined;
+    } while (cursor);
+    return undefined;
   }
   createPage(payload: Record<string, unknown>): Promise<NotionPage> {
     return this.request('/pages', 'POST', payload);

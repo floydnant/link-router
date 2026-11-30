@@ -1,4 +1,7 @@
 export interface Bindings {
+  PREVIEW_LIMIT?: RateLimit;
+  CAPTURE_LIMIT?: RateLimit;
+  AUTH_LIMIT?: RateLimit;
   DB: D1Database;
   PUBLIC_URL: string;
   GITHUB_URL?: string;

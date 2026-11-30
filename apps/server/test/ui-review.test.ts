@@ -1,6 +1,6 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import app from '../src/index';
+import { app } from '../src/index';
 import { database, json, schema, seed, seedKey } from './helpers';
 
 afterEach(() => vi.unstubAllGlobals());

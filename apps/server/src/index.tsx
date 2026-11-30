@@ -1,11 +1,13 @@
+import { logEvent } from './log';
 import { Hono } from 'hono';
-import type { AppEnv } from './types';
+import { retryDeliveries } from './retries';
+import type { AppEnv, Bindings } from './types';
 import { AppError, errorBody } from './errors';
 import { NotionError } from './notion';
 import { Layout } from './views';
 import { api } from './api';
 import { web } from './web';
-const app = new Hono<AppEnv>();
+export const app = new Hono<AppEnv>();
 app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
@@ -41,7 +43,8 @@ app.onError((error, c) => {
     error instanceof AppError || error instanceof NotionError
       ? error.message
       : 'Something went wrong. Please try again.';
-  if (status === 500) console.error('Request failed', error.name); // Never log upstream bodies or tokens.
+  if (status === 429) c.header('Retry-After', '60');
+  if (status === 500) logEvent({ event: 'unhandled_error', name: error.name });
   if (c.req.path.startsWith('/api/')) {
     // Keep the shared error shape; the capture id is also in the message for existing clients.
     return c.json(
@@ -68,4 +71,14 @@ app.onError((error, c) => {
     status,
   );
 });
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller: ScheduledController, env: Bindings) {
+    try {
+      await retryDeliveries(env);
+    } catch (error) {
+      logEvent({ event: 'unhandled_error', name: error instanceof Error ? error.name : 'unknown' });
+      throw new Error('Scheduled delivery processing failed.');
+    }
+  },
+};
