@@ -56,6 +56,7 @@ jobs:
           fi
           test -s "$export_file"
           gzip "$export_file"
+          # The bucket is in the EU jurisdiction, which has its own S3 endpoint.
           object="link-router-backups/d1/$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
           aws s3 cp "$export_file.gz" "s3://$object" --only-show-errors --region auto \
-            --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.eu.r2.cloudflarestorage.com"
