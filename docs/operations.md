@@ -9,7 +9,7 @@ The extension is distributed unpacked. Before publishing to the Chrome Web Store
 1. In GitHub **Settings → Environments**, create `production` and `backup`. For **each**, select **Selected branches and tags** and add only a **branch** rule for `main`. Store tokens and secret keys as environment secrets; the account id and R2 access key id are non-secret environment variables.
 2. In **Settings → Actions → General**, set approval for running fork pull request workflows to **Require approval for all external contributors**. Review the proposed workflow and scripts before approving. [GitHub Actions repository settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
 3. After the first PR run, protect `main` with a ruleset or branch protection rule requiring a pull request and the **Quality checks** status check from GitHub Actions before merging.
-4. Create a private R2 bucket named `link-router-backups` in the default jurisdiction. Leave public access disabled. Under the bucket's **Settings → Object lifecycle rules**, add a rule for prefix `d1/` to delete objects after 30 days (or the retention period you choose). Keep a separate, protected backup of each applicable Worker `ENCRYPTION_KEY` for longer than every export that uses it. Restoring D1 recovers encrypted Notion tokens. Decrypting them requires the original key.
+4. Create a private R2 bucket named `link-router-backups` in the **EU** jurisdiction (the backup workflow uses its `.eu.` S3 endpoint; change both if you use another jurisdiction). Leave public access disabled. Under the bucket's **Settings → Object lifecycle rules**, add a rule for prefix `d1/` to delete objects after 30 days (or the retention period you choose). Keep a separate, protected backup of each applicable Worker `ENCRYPTION_KEY` for longer than every export that uses it. Restoring D1 recovers encrypted Notion tokens. Decrypting them requires the original key.
 
 | Environment  | Variables                                   | Secrets                                               | Access                                                                                               |
 | ------------ | ------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -49,7 +49,7 @@ To test a backup, set `OBJECT_KEY` to the chosen key including its `d1/` prefix.
   restore_dir=$(mktemp -d)
   trap 'rm -rf -- "$restore_dir"' EXIT
   aws s3 cp "s3://link-router-backups/${OBJECT_KEY:?set OBJECT_KEY}" "$restore_dir/export.sql.gz" \
-    --region auto --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+    --region auto --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.eu.r2.cloudflarestorage.com"
   gzip -d "$restore_dir/export.sql.gz"
   pnpm --filter @link-router/server exec wrangler d1 execute DB --local \
     --persist-to "$restore_dir/state" --file "$restore_dir/export.sql" >/dev/null
