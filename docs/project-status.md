@@ -100,14 +100,16 @@ Use [server setup](server-setup.md), [extension setup](../apps/extension/README.
 and [Shortcut setup](shortcuts.md) for commands. `/preview` is a non-saving endpoint;
 `/captures` writes real D1 records and Notion pages. Unit tests do not need live keys.
 
-## Operations (added 2026-12-01, not yet live)
+## Operations (live since 2026-12-01)
 
-GitHub Actions run quality checks on PRs; pushes to `main` migrate D1 and deploy the
-Worker, and a daily job exports D1 to private R2 (see [operations](operations.md)).
-The Worker has Workers Logs, rate-limit bindings and a 10-minute cron that retries
-transient Notion delivery failures (migration 0004). Until the operator configures
-the GitHub environments, Cloudflare tokens and R2 bucket, and a run succeeds on
-GitHub, none of this is verified in production.
+GitHub Actions run quality checks on PRs; pushes to `main` record a D1 Time Travel
+bookmark, apply migrations and deploy the Worker. A daily job exports D1 to the
+private EU-jurisdiction R2 bucket `link-router-backups` (see [operations](operations.md)).
+The first automated deploy applied migration 0004 and the first manual backup
+succeeded. The Worker has Workers Logs, rate-limit bindings and a 10-minute cron that
+retries transient Notion delivery failures. Not yet observed in production: a real
+retried delivery, a rate-limit hit, a backup restore drill, and a rollback run.
+Manual `deploy`/`db:migrate:remote` remain a fallback, not the normal path.
 
 ## Deferred product decisions
 
