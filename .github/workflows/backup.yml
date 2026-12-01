@@ -22,16 +22,16 @@ jobs:
       - name: Check backup credentials
         env: &backup_credentials
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_BACKUP_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ vars.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           # R2 does not need the newer AWS CLI default request checksums.
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_BACKUP_API_TOKEN in the backup environment}"
-          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in the backup environment}"
-          : "${AWS_ACCESS_KEY_ID:?Set R2_ACCESS_KEY_ID in the backup environment}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the CLOUDFLARE_ACCOUNT_ID variable in the backup environment}"
+          : "${AWS_ACCESS_KEY_ID:?Set the R2_ACCESS_KEY_ID variable in the backup environment}"
           : "${AWS_SECRET_ACCESS_KEY:?Set R2_SECRET_ACCESS_KEY in the backup environment}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
