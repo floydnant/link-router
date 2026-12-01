@@ -6,16 +6,15 @@ The extension is distributed unpacked. Before publishing to the Chrome Web Store
 
 ## One-time setup
 
-1. In GitHub **Settings → Environments**, create `production` and `backup`. For **each**, select **Selected branches and tags** and add only a **branch** rule for `main`. Store credentials as environment secrets.
+1. In GitHub **Settings → Environments**, create `production` and `backup`. For **each**, select **Selected branches and tags** and add only a **branch** rule for `main`. Store tokens and secret keys as environment secrets; the account id and R2 access key id are non-secret environment variables.
 2. In **Settings → Actions → General**, set approval for running fork pull request workflows to **Require approval for all external contributors**. Review the proposed workflow and scripts before approving. [GitHub Actions repository settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
 3. After the first PR run, protect `main` with a ruleset or branch protection rule requiring a pull request and the **Quality checks** status check from GitHub Actions before merging.
 4. Create a private R2 bucket named `link-router-backups` in the default jurisdiction. Leave public access disabled. Under the bucket's **Settings → Object lifecycle rules**, add a rule for prefix `d1/` to delete objects after 30 days (or the retention period you choose). Keep a separate, protected backup of each applicable Worker `ENCRYPTION_KEY` for longer than every export that uses it. Restoring D1 recovers encrypted Notion tokens. Decrypting them requires the original key.
 
-| Environment  | Secrets                                                | Cloudflare token access                                                                                         |
-| ------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `production` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`        | **Workers Scripts Edit** and **D1 Edit** for the link-router account only. Used for deploy and Worker rollback. |
-| `backup`     | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_BACKUP_API_TOKEN` | Separate API token limited to **D1 Edit** for the link-router account.                                          |
-| `backup`     | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`             | R2 S3 access key pair with **Object Read & Write** scoped to `link-router-backups`.                             |
+| Environment  | Variables                                   | Secrets                                               | Access                                                                                               |
+| ------------ | ------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `production` | `CLOUDFLARE_ACCOUNT_ID`                     | `CLOUDFLARE_API_TOKEN`                                | **Workers Scripts Edit** and **D1 Edit** for the link-router account only. Deploy and rollback.      |
+| `backup`     | `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` | `CLOUDFLARE_BACKUP_API_TOKEN`, `R2_SECRET_ACCESS_KEY` | Separate D1 Edit token; R2 S3 key pair with **Object Read & Write** scoped to `link-router-backups`. |
 
 Wrangler needs **D1 Write** (Edit in the dashboard) to export because D1 locks the database during the export. For the R2 upload, create an R2 API token with **Apply to specific buckets only** and store its S3 access key ID and secret access key. Cloudflare supports bucket-scoped object permissions only through its S3-compatible API, so the workflow uses the Ubuntu runner's AWS CLI with these separate credentials. [D1 export permissions](https://developers.cloudflare.com/d1/observability/debug-d1/#error-10000-and-token-permissions) · [R2 credentials and permissions](https://developers.cloudflare.com/r2/api/tokens/#permissions)
 
