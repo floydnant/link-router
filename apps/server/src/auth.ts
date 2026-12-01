@@ -5,6 +5,7 @@ import type { AppEnv, Bindings, User } from './types';
 import { id, now } from './types';
 import { hash, encrypt } from './crypto';
 import type { OAuthToken } from './notion';
+import { checkIp } from './rate-limit';
 import { AppError } from './errors';
 export const SESSION_COOKIE = 'lr_session';
 export const LOGIN_STATE_COOKIE = 'lr_login_state';
@@ -114,13 +115,19 @@ export async function endSession(c: Context<AppEnv>): Promise<string | null> {
 }
 export async function apiUser(c: Context<AppEnv>): Promise<User & { api_key_id: string }> {
   const match = /^Bearer (lr_[a-z2-7]{32})$/i.exec(c.req.header('Authorization') ?? '');
-  if (!match) throw new AppError(401, 'unauthorized', 'A valid Bearer API key is required.');
+  if (!match) {
+    await checkIp(c);
+    throw new AppError(401, 'unauthorized', 'A valid Bearer API key is required.');
+  }
   const row = await c.env.DB.prepare(
     'SELECT u.*, k.id AS api_key_id FROM users u JOIN api_keys k ON k.user_id = u.id WHERE k.key_hash = ? AND k.revoked_at IS NULL',
   )
     .bind(await hash(match[1]!))
     .first<User & { api_key_id: string }>();
-  if (!row) throw new AppError(401, 'unauthorized', 'Invalid or revoked API key.');
+  if (!row) {
+    await checkIp(c);
+    throw new AppError(401, 'unauthorized', 'Invalid or revoked API key.');
+  }
   await c.env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?')
     .bind(now(), row.api_key_id)
     .run();

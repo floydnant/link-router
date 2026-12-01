@@ -4,6 +4,13 @@
   "main": "src/index.tsx",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "ratelimits": [
+    { "name": "PREVIEW_LIMIT", "namespace_id": "73101", "simple": { "limit": 20, "period": 60 } },
+    { "name": "CAPTURE_LIMIT", "namespace_id": "73102", "simple": { "limit": 30, "period": 60 } },
+    { "name": "AUTH_LIMIT", "namespace_id": "73103", "simple": { "limit": 30, "period": 60 } },
+  ],
+  "triggers": { "crons": ["*/10 * * * *"] },
   "vars": {
     "PUBLIC_URL": "https://link-router.link-router-server.workers.dev",
     "NOTION_CLIENT_ID": "",

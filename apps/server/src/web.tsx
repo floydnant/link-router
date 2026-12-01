@@ -4,6 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, Connection, Destination } from './types';
 import { id, now } from './types';
 import { AppError } from './errors';
+import { limitSignIn } from './rate-limit';
 import { Layout, Panel, Icon, formatDate } from './views';
 import {
   sessionUser,
@@ -52,6 +53,8 @@ const host = (url: string) => {
     return url;
   }
 };
+web.use('/auth/*', limitSignIn);
+web.use('/connect/extension', limitSignIn);
 web.use('*', bodyLimit({ maxSize: 128000, onError: (c) => c.text('Request body is too large.', 413) }));
 web.use('*', async (c, next) => {
   if (c.req.method === 'POST' && c.req.header('Origin') !== new URL(c.env.PUBLIC_URL).origin)
@@ -896,7 +899,7 @@ web.post('/app/keys/:id/revoke', async (c) => {
 web.get('/app/captures', (c) => c.redirect('/app'));
 web.get('/app', async (c) => {
   const { results: captures } = await c.env.DB.prepare(
-    'SELECT c.*, d.external_url, d.error, dst.name AS destination_name FROM captures c LEFT JOIN deliveries d ON d.capture_id = c.id LEFT JOIN destinations dst ON dst.id = d.destination_id WHERE c.user_id = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 50',
+    'SELECT c.*, d.external_url, d.error, d.next_attempt_at, dst.name AS destination_name FROM captures c LEFT JOIN deliveries d ON d.capture_id = c.id LEFT JOIN destinations dst ON dst.id = d.destination_id WHERE c.user_id = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 50',
   )
     .bind(c.get('user').id)
     .all<{
@@ -905,6 +908,7 @@ web.get('/app', async (c) => {
       url: string;
       status: string;
       created_at: string;
+      next_attempt_at: string | null;
       external_url: string | null;
       error: string | null;
       destination_name: string | null;
@@ -943,6 +947,13 @@ web.get('/app', async (c) => {
                     <span class="badge" data-status={row.status}>
                       {row.status}
                     </span>
+                    {row.status === 'failed' && (
+                      <div class="capture-meta">
+                        {row.next_attempt_at
+                          ? `Retrying at or after ${formatDate(row.next_attempt_at)}`
+                          : 'Will not retry'}
+                      </div>
+                    )}
                   </td>
                   <td>
                     {row.external_url ? (

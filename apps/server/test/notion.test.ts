@@ -61,6 +61,24 @@ describe('Notion client', () => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(needsReauth).toHaveBeenCalledOnce();
   });
+  it('propagates a temporary OAuth refresh failure without marking the connection for reauthorization', async () => {
+    const { env, sqlite } = database();
+    try {
+      await seed(env, true);
+      const connection = (await env.DB.prepare('SELECT * FROM notion_connections').first<Connection>())!;
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({}, 401))
+        .mockResolvedValueOnce(json({}, 503, { 'Retry-After': '120' }));
+      await expect((await clientFor(env, connection, fetcher)).page('page')).rejects.toMatchObject({
+        status: 503,
+        retryAfterMs: 120000,
+      });
+      expect(await env.DB.prepare('SELECT status FROM notion_connections').first('status')).toBe('active');
+    } finally {
+      sqlite.close();
+    }
+  });
   it('keeps the current refresh token when Notion does not rotate it', async () => {
     const { env, sqlite } = database();
     try {

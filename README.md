@@ -12,6 +12,7 @@ triage, AI routing and a public launch are not part of this completed milestone.
 - [Current status and handoff](docs/project-status.md): deployed demo, verified behavior, limitations and deferred decisions.
 - [Agent guidance](AGENTS.md): project conventions and implementation traps.
 - [Server setup](docs/server-setup.md): local development, Cloudflare and Notion configuration.
+- [Production operations](docs/operations.md) covers CI, deployment, rollback and backup recovery.
 - [Extension setup](apps/extension/README.md): build, load unpacked, configure and reload.
 - [Shortcut setup](docs/shortcuts.md): install signed files and regenerate them.
 - [Design reference](SPEC.md): v1 contract and architecture; code and the status document describe the current implementation.

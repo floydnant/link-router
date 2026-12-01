@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Generate credential-free Apple workflow sources; optionally sign them on macOS."""
+from __future__ import annotations
+
 import argparse
+import hashlib
+import json
 import plistlib
 import subprocess
 import tempfile
@@ -107,29 +111,81 @@ def workflow(name, server, with_tags, with_html=False):
     }
 
 
-def main():
+def generate_sources(directory: Path, server: str) -> list[Path]:
+    sources = []
+    for name, tags, html in [('Save to link-router', False, False), ('Save with tags', True, False),
+                             ('Save with device preview', False, True)]:
+        source = directory / f'{name}.wflow'
+        source.write_bytes(plistlib.dumps(workflow(name, server.rstrip('/'), tags, html), sort_keys=False))
+        sources.append(source)
+    return sources
+
+
+def source_hashes(sources: list[Path]) -> dict[str, str]:
+    return {source.with_suffix('.shortcut').name: hashlib.sha256(source.read_bytes()).hexdigest()
+            for source in sources}
+
+
+MANIFEST = 'signed-sources.json'
+
+
+def check_sources(directory: Path, sources: list[Path]) -> None:
+    remedy = 'Re-sign on the authorized Mac and commit the sources, installers and signed-sources.json together.'
+    for suffix in ('.wflow', '.shortcut'):
+        expected = {source.with_suffix(suffix).name for source in sources}
+        actual = {file.name for file in directory.glob(f'*{suffix}') if file.is_file() and file.stat().st_size}
+        if expected != actual:
+            raise SystemExit(f'Unexpected, empty or missing {suffix} files: {sorted(expected ^ actual)}. {remedy}')
+    for source in sources:
+        if source.read_bytes() != (directory / source.name).read_bytes():
+            raise SystemExit(f'Generated {source.name} differs from the committed source. {remedy}')
+    try:
+        recorded = json.loads((directory / MANIFEST).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'Cannot read {MANIFEST}: {error}. {remedy}') from error
+    if recorded != source_hashes(sources):
+        raise SystemExit(f'{MANIFEST} differs from the generated source hashes. {remedy}')
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--server', default='https://link-router.link-router-server.workers.dev')
     parser.add_argument('--out', type=Path, default=Path(__file__).resolve().parents[1] / 'apps/shortcuts')
-    parser.add_argument('--sign', action='store_true', help='Use Apple shortcuts sign; sources alone are not installable')
-    args = parser.parse_args()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--sign', action='store_true', help='Sign installers on the authorized Mac')
+    mode.add_argument('--check', action='store_true', help='Check committed sources and signing manifest')
+    args = parser.parse_args(argv)
+    if args.check:
+        with tempfile.TemporaryDirectory() as staging:
+            check_sources(args.out, generate_sources(Path(staging), args.server))
+        print('Shortcut sources and signing manifest are current.')
+        return
+
     args.out.mkdir(parents=True, exist_ok=True)
-    for name, tags, html in [('Save to link-router', False, False), ('Save with tags', True, False),
-                             ('Save with device preview', False, True)]:
-        source = args.out / f'{name}.wflow'
-        source.write_bytes(plistlib.dumps(workflow(name, args.server.rstrip('/'), tags, html), sort_keys=False))
-        print(f'Generated workflow source: {source}')
-        if args.sign:
-            destination = source.with_suffix('.shortcut')
-            # Apple's tool can fail with "file doesn't exist" when replacing an
-            # existing output. Sign to a fresh path, then replace the old build.
-            with tempfile.TemporaryDirectory(prefix='.sign-', dir=args.out) as staging:
-                signed = Path(staging) / 'signed.shortcut'
-                result = subprocess.run(['/usr/bin/shortcuts', 'sign', '--mode', 'anyone', '--input', str(source), '--output', str(signed)])
-                if result.returncode:
-                    raise SystemExit(f'Apple signing failed (exit {result.returncode}); existing signed builds were retained.')
-                signed.replace(destination)
-            print(f'Signed shortcut: {destination}')
+    if not args.sign:
+        for source in generate_sources(args.out, args.server):
+            print(f'Generated workflow source: {source}')
+        return
+
+    # Apple requires fresh output paths. Finish signing every installer before
+    # replacing any tracked file, so a failed signing attempt preserves the set.
+    with tempfile.TemporaryDirectory(prefix='.sign-', dir=args.out) as staging:
+        directory = Path(staging)
+        sources = generate_sources(directory, args.server)
+        for source in sources:
+            signed = source.with_suffix('.shortcut')
+            result = subprocess.run(['/usr/bin/shortcuts', 'sign', '--mode', 'anyone',
+                                     '--input', str(source), '--output', str(signed)])
+            if result.returncode or not signed.is_file() or not signed.stat().st_size:
+                raise SystemExit(f'Apple signing failed for {source.name} (exit {result.returncode}).')
+        manifest = directory / MANIFEST
+        manifest.write_text(json.dumps(source_hashes(sources), indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        for source in sources:
+            source.replace(args.out / source.name)
+            signed = source.with_suffix('.shortcut')
+            signed.replace(args.out / signed.name)
+            print(f'Signed shortcut: {args.out / signed.name}')
+        manifest.replace(args.out / MANIFEST)
 
 
 if __name__ == '__main__':

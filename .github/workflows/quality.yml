@@ -1,0 +1,56 @@
+name: Quality
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Quality checks
+    runs-on: ubuntu-latest
+    env:
+      WXT_DEFAULT_SERVER_URL: https://link-router.link-router-server.workers.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: python3 scripts/generate-shortcuts.py --check
+      - name: Require updated installers for changed Shortcut sources
+        if: github.event_name == 'pull_request'
+        run: |
+          # The PR checkout is a merge commit; its first parent is the current base.
+          BASE_SHA=$(git rev-parse HEAD^1)
+          for source in apps/shortcuts/*.wflow; do
+            installer="${source%.wflow}.shortcut"
+            if ! git diff --quiet "$BASE_SHA" HEAD -- "$source" && git diff --quiet "$BASE_SHA" HEAD -- "$installer"; then
+              echo "::error file=$installer::Re-sign on the authorized Mac and include the updated installer."
+              exit 1
+            fi
+          done
+      - run: pnpm --filter @link-router/extension build
+      - name: Package Chromium extension
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: pnpm --filter @link-router/extension exec wxt zip -b chrome --mv3
+      - name: Upload Chromium extension
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chromium-extension
+          path: apps/extension/.output/*-chrome.zip
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

@@ -1,6 +1,6 @@
 # POC status and handoff
 
-Updated 2026-11-30. **The user has accepted the POC as working.** No additional
+Updated 2026-12-01. **The user has accepted the POC as working.** No additional
 implementation is required to finish this milestone. The ideas below are deferred
 work, not an active plan. Start a fresh thread by reading this file and `AGENTS.md`.
 
@@ -100,11 +100,20 @@ Use [server setup](server-setup.md), [extension setup](../apps/extension/README.
 and [Shortcut setup](shortcuts.md) for commands. `/preview` is a non-saving endpoint;
 `/captures` writes real D1 records and Notion pages. Unit tests do not need live keys.
 
+## Operations (added 2026-12-01, not yet live)
+
+GitHub Actions run quality checks on PRs; pushes to `main` migrate D1 and deploy the
+Worker, and a daily job exports D1 to private R2 (see [operations](operations.md)).
+The Worker has Workers Logs, rate-limit bindings and a 10-minute cron that retries
+transient Notion delivery failures (migration 0004). Until the operator configures
+the GitHub environments, Cloudflare tokens and R2 bucket, and a run succeeds on
+GitHub, none of this is verified in production.
+
 ## Deferred product decisions
 
 Capture first is settled. Future threads may explore triage/status workflow,
 AI tagging or summaries, routing to other databases/apps (including a music app),
-automatic delivery retries, bulk capture, a native share app, other browsers,
+bulk capture, a native share app, other browsers,
 a custom domain/brand, account deletion and a public launch.
 
 Multi-user data separation and per-device keys already exist; opening sign-up,

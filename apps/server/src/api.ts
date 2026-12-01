@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { DeviceTokenResponse, MeResponse, SignOutResponse, TagsResponse } from '@link-router/shared';
 import type { AppEnv, Destination } from './types';
 import { now } from './types';
+import { checkLimit, limitSignIn } from './rate-limit';
 import { apiUser } from './auth';
 import { AppError, errorBody } from './errors';
 import { captureSchema, deviceTokenSchema, previewSchema } from './validation';
@@ -34,7 +35,7 @@ api.use(
 );
 // Browser sign-in has no device key yet: it trades a one-time code for one. Registered before the
 // Bearer middleware so that middleware never runs for this route.
-api.post('/device-auth/token', async (c) => {
+api.post('/device-auth/token', limitSignIn, async (c) => {
   const parsed = deviceTokenSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw new AppError(400, 'bad_request', 'Invalid sign-in code request.');
   const result = await redeemDeviceCode(c.env, parsed.data);
@@ -70,6 +71,7 @@ api.get('/me', async (c) => {
 });
 // A preview never creates a capture or writes to Notion.
 api.post('/preview', async (c) => {
+  await checkLimit(c, 'PREVIEW_LIMIT', c.get('user').id);
   const input = await c.req.json().catch(() => null);
   const validated = previewSchema.safeParse(input);
   if (!validated.success)
@@ -92,6 +94,7 @@ api.get('/tags', async (c) => {
   return c.req.query('format') === 'text' ? c.text(tags.map((t) => t.name).join('\n')) : c.json(response);
 });
 api.post('/captures', async (c) => {
+  await checkLimit(c, 'CAPTURE_LIMIT', c.get('user').id);
   const contentType = c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase();
   let input: unknown;
   try {

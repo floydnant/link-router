@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import app from '../src/index';
+import { app } from '../src/index';
 import { MAX_HTML_BYTES, MAX_API_BODY_BYTES } from '@link-router/shared';
 import { database, seed, seedKey, apiKey, json } from './helpers';
 import { decrypt } from '../src/crypto';
@@ -504,5 +504,65 @@ describe('web auth and account isolation', () => {
     expect(
       await db.env.DB.prepare('SELECT destination_id FROM deliveries').first('destination_id'),
     ).toBeNull();
+  });
+});
+
+it('logs only the error name for an unhandled request failure', async () => {
+  const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    vi.spyOn(db.env.DB, 'prepare').mockImplementation(() => {
+      throw new Error('private data');
+    });
+    const result = await app.request('/api/v1/me', { headers: bearer }, db.env);
+    expect(result.status).toBe(500);
+    expect(logger.mock.calls).toEqual([[{ event: 'unhandled_error', name: 'Error' }]]);
+  } finally {
+    logger.mockRestore();
+  }
+});
+
+describe('rate limits', () => {
+  const ip = { 'CF-Connecting-IP': '192.0.2.1' };
+  it.each(['/auth/login', '/auth/callback', '/connect/extension', '/api/v1/device-auth/token', '/api/v1/me'])(
+    'limits %s by IP',
+    async (path) => {
+      const limit = vi.fn().mockResolvedValue({ success: false });
+      db.env.AUTH_LIMIT = { limit };
+      const result = await app.request(
+        path,
+        { method: path.endsWith('token') ? 'POST' : 'GET', headers: ip },
+        db.env,
+      );
+      expect(limit).toHaveBeenCalledWith({ key: ip['CF-Connecting-IP'] });
+      expect(result.status).toBe(429);
+      expect(result.headers.get('Retry-After')).toBe('60');
+      if (path.startsWith('/api/'))
+        expect(await result.json()).toMatchObject({ error: { code: 'rate_limited' } });
+      else expect(await result.text()).toContain('Too many requests');
+    },
+  );
+  it('charges failed bearer lookups to the IP and successful ones to neither IP nor write quota', async () => {
+    const limit = vi.fn().mockResolvedValue({ success: false });
+    db.env.AUTH_LIMIT = { limit };
+    const request = () => app.request('/api/v1/me', { headers: { ...ip, ...bearer } }, db.env);
+    expect((await request()).status).toBe(429);
+    await seed(db.env);
+    await seedKey(db.env);
+    expect((await request()).status).toBe(200);
+    expect(limit).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ['preview', 'PREVIEW_LIMIT'],
+    ['captures', 'CAPTURE_LIMIT'],
+  ] as const)('limits %s by authenticated user before processing the capture', async (path, binding) => {
+    await seed(db.env);
+    await seedKey(db.env);
+    const limit = vi.fn().mockResolvedValue({ success: false });
+    db.env[binding] = { limit };
+    const result = await app.request('/api/v1/' + path, { method: 'POST', headers: bearer }, db.env);
+    expect(limit).toHaveBeenCalledWith({ key: 'usr_1' });
+    expect(result.status).toBe(429);
+    expect(result.headers.get('Retry-After')).toBe('60');
+    expect(await result.json()).toMatchObject({ error: { code: 'rate_limited' } });
   });
 });

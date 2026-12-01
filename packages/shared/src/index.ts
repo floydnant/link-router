@@ -153,6 +153,7 @@ export interface ApiErrorBody {
 }
 
 export type ApiErrorCode =
+  | 'rate_limited'
   | 'unauthorized'
   | 'bad_request'
   | 'not_found'

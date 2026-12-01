@@ -47,7 +47,7 @@ The server is a Cloudflare Worker with Hono and D1. Run these commands from the 
      --data '{"url":"https://example.com","tags":["Reading"],"source":"api"}'
    ```
 
-   `/app` (Captures) shows the latest 50 captures and delivery errors. Re-saving an existing URL in the same destination returns the page with `duplicate: true` if it still exists. A failed delivery returns an API error with a `captureId` field; the capture and its error are listed in `/app`. There is no automatic delivery retry/cron in v1.
+   `/app` (Captures) shows the latest 50 captures and delivery errors. Re-saving an existing URL in the same destination returns the page with `duplicate: true` if it still exists. A failed delivery returns an API error with a `captureId` field; the capture and its error are listed in `/app`. For a transient Notion failure, the history shows when the delivery becomes eligible for automatic retry.
 
 Public pages and unauthenticated API behavior can be tested without a Notion token:
 
@@ -78,9 +78,10 @@ Expect HTML 200, HTML 200, and JSON 401 respectively. Stop Wrangler with Ctrl+C.
 
    Keep a secure backup. Changing the key without re-encrypting existing records makes all stored connections unreadable; reconnect each workspace if you lose it.
 
-5. Apply the remote migration and deploy:
+5. Configure the [production deployment workflow](operations.md) to migrate and deploy on pushes to `main`. For first-time setup or a manual fallback, record the restore point and run the workspace commands:
 
    ```sh
+   pnpm --filter @link-router/server exec wrangler d1 time-travel info DB
    pnpm --filter @link-router/server db:migrate:remote
    pnpm --filter @link-router/server run deploy
    ```
@@ -157,6 +158,33 @@ pnpm --filter @link-router/server test
 
 Tests use real SQLite migrations/queries and mocked fetch; they do not claim that real Notion credentials work. Node may emit an experimental SQLite warning. Pure modules cover metadata parsing/fetch merging, URL normalization, type inference, mapping, and page payload construction. Delivery tests cover duplicates, metadata failures, schema refresh, and OAuth refresh.
 
-Metadata HTML is best effort: an 8-second timeout, 2 MiB read limit, oEmbed for known providers (fetched in parallel; it wins over their HTML), and URL-only fallback prevent preview failures from blocking captures. Schema caching lasts at most ten minutes, with one refresh/rebuild on a Notion validation error. Rate limits respect Retry-After for one retry up to 30 seconds; longer waits fail and are visible in capture history. Complete client HTML is limited to 2 MiB UTF-8, and API request bodies to 16 MiB to allow encoding overhead. HTML is parsed with Metascraper (including Amazon rules) and is never stored. The Worker enables nodejs_compat for this dependency. Tags/select names remove commas and enforce Notion limits.
+Metadata HTML is best effort: an 8-second timeout, 2 MiB read limit, oEmbed for known providers (fetched in parallel; it wins over their HTML), and URL-only fallback prevent preview failures from blocking captures. Schema caching lasts at most ten minutes, with one refresh/rebuild on a Notion validation error. The Notion client honors Retry-After for one immediate retry when the wait is at most 30 seconds. Complete client HTML is limited to 2 MiB UTF-8, and API request bodies to 16 MiB to allow encoding overhead. HTML is parsed with Metascraper (including Amazon rules) and is never stored. The Worker enables nodejs_compat for this dependency. Tags/select names remove commas and enforce Notion limits.
 
-Authentication is either a web session (started after WorkOS sign-in) or a per-device API key; the API ignores session cookies and enables wildcard CORS for bearer clients. Revoking a key affects that device only. Destination deletion keeps captures/deliveries and clears their destination reference; it never deletes Notion pages. Account deletion is a manual operator action requested through GitHub in this version. Retry jobs, alternate destinations, self-service account deletion, and billing are outside v1.
+Authentication is either a web session (started after WorkOS sign-in) or a per-device API key; the API ignores session cookies and enables wildcard CORS for bearer clients. Revoking a key affects that device only. Destination deletion keeps captures/deliveries and clears their destination reference; it never deletes Notion pages. Account deletion is a manual operator action requested through GitHub in this version. Alternate destinations, self-service account deletion, and billing are outside v1.
+
+### Delivery retries
+
+Apply migration `0004_delivery_retries.sql` before running the new Worker. It adds retry state and an index for due deliveries. Existing failures stay in history with automatic retries disabled.
+
+A Notion transport failure, timeout, HTTP 429 or 5xx leaves the capture recorded. The API returns HTTP 502 and its `captureId`. Every ten minutes the Cron Trigger claims up to 20 due deliveries and processes them serially. Delays start at five minutes and double after each failed attempt. A longer upstream `Retry-After` takes precedence up to six hours. Five total delivery attempts are allowed, including the original attempt and any immediate page rebuild for validation. Authorization, permission, missing destination, unresolved validation and internal errors stop automatic retries. Check **Captures** for the next eligible time or **Will not retry**.
+
+The cron reads the saved title, URL, metadata, source, tags and note from D1. Before creating a page it queries the original Notion data source by the mapped URL field and reuses a matching live page, including when the original create succeeded but its response was lost. Automatic creation requires a usable URL mapping and a URL that fits in the Notion property. Concurrent runs conditionally claim each delivery. A claim expires after 20 minutes if a run is interrupted and attempts remain.
+
+To trigger a run locally, first apply the local migrations and use a test destination for any pending deliveries. Start Wrangler, then run the curl command in a second terminal.
+
+```sh
+pnpm --filter @link-router/server exec wrangler dev --test-scheduled
+curl http://localhost:8787/__scheduled
+```
+
+### Rate limits and logs
+
+| Binding         | Namespace ID | Requests per 60 seconds                                                                               | Counted by            |
+| --------------- | ------------ | ----------------------------------------------------------------------------------------------------- | --------------------- |
+| `PREVIEW_LIMIT` | `73101`      | 20 preview POSTs                                                                                      | Signed-in API user ID |
+| `CAPTURE_LIMIT` | `73102`      | 30 capture POSTs                                                                                      | Signed-in API user ID |
+| `AUTH_LIMIT`    | `73103`      | 30 combined requests to `/auth/*`, extension consent, token exchange and failed bearer authentication | `CF-Connecting-IP`    |
+
+Keep these namespace IDs distinct from unrelated limiters in the same Cloudflare account. Limits apply approximately per Cloudflare location. A limit hit returns HTTP 429 with `Retry-After: 60`. API clients receive the usual JSON error with code `rate_limited`. Web sign-in shows an HTML error page. [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+
+In the Worker's **Observability** tab, filter the structured events by `delivery_failed`, `delivery_retry`, `rate_limit_hit` or `unhandled_error`. Capture and delivery IDs connect a failure to its retry outcome. The Worker limits these events to identifiers, error classifications and outcomes. Automatic invocation logging is disabled because sign-in URLs can carry authorization codes. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
