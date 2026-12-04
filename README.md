@@ -35,7 +35,9 @@ snapshot; the device-preview Shortcut fetches the URL on the device. Other
 capture paths can send just a URL and let the server fetch it.
 
 Notion pages use a favicon as the page icon, a preview image as the first **image
-block**, then a linked title, description and optional note. Images are not page
+block**, then a linked title, an Instagram embed for Instagram posts, description and
+optional note. Preview images are copied to R2 and served by the Worker, so they
+outlive expiring CDN links. Images are not page
 banners, and empty Notion bookmark previews are not used.
 
 ## Development

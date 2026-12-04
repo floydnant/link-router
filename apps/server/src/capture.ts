@@ -6,6 +6,7 @@ import { cleanUrl, normalizeUrl } from './url';
 import { normalizeTags } from './mapping';
 import { deliverPage, markDelivered, markFailed } from './delivery';
 import { resolveMetadata } from './metadata/fetch';
+import { storeImage } from './media';
 import type { Fetcher } from './metadata/fetch';
 import { clientFor, NotionClient, NotionError, transientNotionError } from './notion';
 import type { NotionPage } from './notion';
@@ -55,6 +56,7 @@ export async function capture(
   const attempt = { captureId, deliveryId, attempts: 1 };
   const saveMetadata = async () => {
     const metadata = await resolveMetadata(request, fetcher);
+    if (metadata.image) metadata.image = (await storeImage(env, metadata.image, fetcher)) ?? metadata.image;
     await env.DB.prepare('UPDATE captures SET title = ?, metadata_json = ? WHERE id = ?')
       .bind(metadata.title ?? request.url, JSON.stringify(metadata), captureId)
       .run();

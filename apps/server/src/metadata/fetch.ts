@@ -1,7 +1,7 @@
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
 import { MAX_HTML_BYTES, shortTitle } from '@link-router/shared';
 import { extractMetadata } from './extract';
-import { oembedUrl } from './providers';
+import { oembedRequest } from './providers';
 import { httpUrl } from '../url';
 export type Fetcher = typeof fetch;
 
@@ -27,7 +27,7 @@ export async function readLimited(response: Response, max = MAX_BYTES): Promise<
   return result;
 }
 // An honest bot UA: most sites serve their link-preview tags to crawlers.
-const USER_AGENT = 'Mozilla/5.0 (compatible; link-router/1.0)';
+export const USER_AGENT = 'Mozilla/5.0 (compatible; link-router/1.0)';
 
 // Some bot checks return HTTP 200. None of their preview fields describe the saved link.
 function contentMetadata(metadata: ClientMetadata): ClientMetadata {
@@ -56,10 +56,10 @@ async function fetchHtmlMetadata(url: string, fetcher: Fetcher): Promise<ClientM
 }
 
 async function fetchOembedMetadata(url: string, fetcher: Fetcher): Promise<ClientMetadata> {
-  const endpoint = oembedUrl(url);
+  const endpoint = oembedRequest(url);
   if (!endpoint) return {};
   try {
-    const response = await fetcher(endpoint, {
+    const response = await fetcher(endpoint.url, {
       signal: AbortSignal.timeout(8000),
       headers: { Accept: 'application/json' },
     });
@@ -68,10 +68,16 @@ async function fetchOembedMetadata(url: string, fetcher: Fetcher): Promise<Clien
       return {};
     }
     const data = JSON.parse(await readLimited(response, 100_000)) as Record<string, unknown>;
-    const str = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    const str = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+    const author = str(data.author_name);
+    const caption = endpoint.captionTitle ? str(data.title) : undefined;
     return {
-      title: str(data.title),
-      author: str(data.author_name),
+      // Match the page's own "<author> on <site>: “<caption>”" title; the caption is the description.
+      title: endpoint.captionTitle
+        ? author && `${author} on ${str(data.provider_name) ?? 'Instagram'}${caption ? `: “${caption}”` : ''}`
+        : str(data.title),
+      description: caption,
+      author,
       siteName: str(data.provider_name),
       image: str(data.thumbnail_url) && httpUrl(str(data.thumbnail_url)!, url),
     };

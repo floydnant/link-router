@@ -33,14 +33,46 @@ const sharedHtml = z
   )
   .optional();
 export const previewSchema = z.object({ url: webUrl, html: sharedHtml });
-export const captureSchema: z.ZodType<CaptureRequest> = z.object({
-  url: webUrl,
-  title: z.string().trim().max(10000).optional(),
-  note: z.string().max(20000).optional(),
-  tags: z.array(z.string().max(1000)).max(100).optional(),
-  source: z.string().trim().max(100).optional(),
-  destinationId: z.string().max(200).optional(),
-  metadata: metadata.optional(),
-  html: sharedHtml,
-  allowDuplicate: z.boolean().optional(),
-});
+
+/** Decodes base64 HTML bytes as UTF-8, or undefined if it is not base64 or too large. */
+export function decodeHtmlBase64(value: string): string | undefined {
+  // Line breaks are encoder formatting. A space can only be a "+" that a form body
+  // decoded, if the client left it unescaped; base64 itself never contains spaces.
+  const compact = value.replaceAll(' ', '+').replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(compact) || compact.length % 4 === 1) return;
+  if (Math.floor((compact.length * 3) / 4) - (compact.match(/=/g)?.length ?? 0) > MAX_HTML_BYTES) return;
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(compact), (c) => c.charCodeAt(0)));
+  } catch {
+    return;
+  }
+}
+// Base64 grows data by 4/3; allow generous room for line breaks some encoders insert.
+const MAX_HTML_BASE64_CHARS = Math.ceil(MAX_HTML_BYTES / 3) * 4 * 1.1;
+
+export const captureSchema: z.ZodType<CaptureRequest> = z
+  .object({
+    url: webUrl,
+    title: z.string().trim().max(10000).optional(),
+    note: z.string().max(20000).optional(),
+    tags: z.array(z.string().max(1000)).max(100).optional(),
+    source: z.string().trim().max(100).optional(),
+    destinationId: z.string().max(200).optional(),
+    metadata: metadata.optional(),
+    html: sharedHtml,
+    htmlBase64: z.string().max(MAX_HTML_BASE64_CHARS).optional(),
+    allowDuplicate: z.boolean().optional(),
+  })
+  .transform(({ htmlBase64, ...request }, ctx) => {
+    if (htmlBase64 === undefined) return request;
+    const html = decodeHtmlBase64(htmlBase64);
+    if (html === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['htmlBase64'],
+        message: 'Expected base64 HTML of at most 2 MiB',
+      });
+      return z.NEVER;
+    }
+    return { ...request, html };
+  });

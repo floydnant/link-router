@@ -80,6 +80,12 @@ export interface CaptureRequest {
   /** Complete device HTML, at most MAX_HTML_BYTES in UTF-8. Never stored. */
   html?: string;
   /**
+   * The same HTML as base64 of the raw response bytes (decoded as UTF-8), for clients
+   * such as Shortcuts that would otherwise convert a fetched page to rendered text.
+   * Takes precedence over `html`; line breaks are ignored. Never stored.
+   */
+  htmlBase64?: string;
+  /**
    * When the same (normalized) URL was already saved to this destination and the
    * Notion page still exists, the server returns the existing page with
    * `duplicate: true` instead of creating a new one — unless this is true.

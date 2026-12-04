@@ -100,9 +100,17 @@ class ResponseHandlingTests(unittest.TestCase):
         } for a in actions))
         page = next(p for p in params if p.get('CustomOutputName') == 'Device page contents')
         self.assertEqual(page['WFHTTPMethod'], 'GET')
-        encoder = next(p for p in params if p.get('WFInput', {}).get('Value', {}).get('attachmentsByRange', {}).get('{0, 1}', {}).get('OutputUUID') == page['UUID'])
+        # The page must reach Base64 Encode as a variable, never as text (rendered, tag-free).
+        base64 = next(a for a in actions if a['WFWorkflowActionIdentifier'] == 'is.workflow.actions.base64encode')
+        base64 = base64['WFWorkflowActionParameters']
+        self.assertEqual(base64['WFInput']['WFSerializationType'], 'WFTextTokenAttachment')
+        self.assertEqual(base64['WFInput']['Value']['OutputUUID'], page['UUID'])
+        self.assertEqual((base64['WFEncodeMode'], base64['WFBase64LineBreakMode']), ('Encode', 'None'))
+        self.assertFalse(any(p.get('WFInput', {}).get('Value', {}).get('attachmentsByRange', {}).get('{0, 1}', {}).get('OutputUUID') == page['UUID'] for p in params))
+        encoder = next(p for p in params if p.get('WFInput', {}).get('Value', {}).get('attachmentsByRange', {}).get('{0, 1}', {}).get('OutputUUID') == base64['UUID'])
         body = next(p for p in params if p.get('CustomOutputName') == 'Request body')
-        self.assertIn('&html=', body['WFTextActionText']['Value']['string'])
+        self.assertIn('&htmlBase64=', body['WFTextActionText']['Value']['string'])
+        self.assertNotIn('&html=', body['WFTextActionText']['Value']['string'])
         self.assertIn(encoder['UUID'], [v.get('OutputUUID') for v in body['WFTextActionText']['Value']['attachmentsByRange'].values()])
 
 

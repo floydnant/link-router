@@ -19,7 +19,10 @@ export function cleanUrl(input: string): string {
       lower.startsWith('utm_') ||
       ['fbclid', 'gclid', 'mc_cid', 'mc_eid', 'igshid', 'ref_src'].includes(lower) ||
       (lower === 'si' && ['youtube.com', 'youtu.be', 'spotify.com'].some((d) => isDomain(host, d))) ||
-      (['s', 't'].includes(lower) && isDomain(host, 'x.com'))
+      (['s', 't'].includes(lower) && isDomain(host, 'x.com')) ||
+      // Instagram share links add random per-share keys (hvrq, lqvp, igsh, img_index, …).
+      // No Instagram query parameter identifies content, so drop them all.
+      isDomain(host, 'instagram.com')
     )
       url.searchParams.delete(name);
   }

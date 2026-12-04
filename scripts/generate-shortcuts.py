@@ -56,8 +56,12 @@ def workflow(name, server, with_tags, with_html=False):
         page = action('downloadurl', WFURL=text(link), WFHTTPMethod='GET',
                       CustomOutputName='Device page contents')
         # Send the complete response; all metadata parsing belongs to the server.
-        encoded_html = action('urlencode', WFInput=text(page), WFEncodeMode='Encode')
-        fields.extend(['&html=', encoded_html])
+        # Base64 reads the raw response bytes. Using the page as text would make Shortcuts
+        # render it to plain text, dropping the <head> and every meta tag.
+        page_base64 = action('base64encode', WFInput=page, WFEncodeMode='Encode',
+                             WFBase64LineBreakMode='None', CustomOutputName='Device page base64')
+        encoded_html = action('urlencode', WFInput=text(page_base64), WFEncodeMode='Encode')
+        fields.extend(['&htmlBase64=', encoded_html])
     if with_tags:
         tags_response = action('downloadurl', WFURL=text(server_ref, '/api/v1/tags?format=text'),
                                WFHTTPMethod='GET', ShowHeaders=True, WFHTTPHeaders=dictionary(headers))

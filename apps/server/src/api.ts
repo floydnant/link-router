@@ -12,6 +12,7 @@ import { captureSchema, deviceTokenSchema, previewSchema } from './validation';
 import { redeemDeviceCode } from './device-auth';
 import { resolveMetadata } from './metadata/fetch';
 import { capture } from './capture';
+import { logEvent } from './log';
 import { destinationFor, connectionFor, schemaFor } from './store';
 import { clientFor } from './notion';
 import { validMapping } from './mapping';
@@ -123,6 +124,15 @@ api.post('/captures', async (c) => {
       'bad_request',
       validated.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
     );
+  const { html, source } = validated.data;
+  if (html !== undefined)
+    logEvent({
+      event: 'device_html',
+      source: source ?? 'api',
+      encoding: (input as { htmlBase64?: unknown }).htmlBase64 === undefined ? 'text' : 'base64',
+      bytes: new TextEncoder().encode(html).length,
+      hasMeta: /<meta\b/i.test(html),
+    });
   const response = await capture(c.env, c.get('user').id, validated.data);
   return c.json(response, response.duplicate ? 200 : 201);
 });

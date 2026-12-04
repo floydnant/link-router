@@ -48,13 +48,15 @@ export async function deliverPage(
     return await client.createPage(build(schema));
   } catch (error) {
     if (retry || !(error instanceof NotionError && error.code === 'validation_error')) throw error;
-    // Refresh a stale mapping and omit external images Notion may have rejected.
+    // Refresh a stale mapping and omit external images or embeds Notion may have rejected.
     attempt.attempts++;
     const freshSchema = await schemaFor(env, destination, client, true);
     const { icon: _icon, ...payload } = build(freshSchema);
     return client.createPage({
       ...payload,
-      children: (payload.children as { type: string }[]).filter((block) => block.type !== 'image'),
+      children: (payload.children as { type: string }[]).filter(
+        (block) => block.type !== 'image' && block.type !== 'embed',
+      ),
     });
   }
 }

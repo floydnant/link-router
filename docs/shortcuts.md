@@ -50,14 +50,17 @@ The device-preview workflow performs:
 
 1. Extract the first URL from Shortcut Input.
 2. GET the URL on the device with Get Contents of URL.
-3. URL-encode the complete response into the `html` field of a capture request.
+3. Base64-encode the raw response bytes, URL-encode that, and send it as the
+   `htmlBase64` field of a capture request. Using the response as text instead makes
+   Shortcuts render it to plain text, dropping `<head>` and every meta tag.
 4. POST to `/api/v1/captures` with the device key and `source=shortcut`.
 5. Inspect top-level response keys before reading either `error.message` or `title`.
 6. Show the result in a notification.
 
 The server's Metascraper pipeline owns extraction. There is no regex matching,
-head-only filtering, HTML truncation or deliberate rich-text conversion in the
-Shortcut. Full body content and JSON-LD are needed for sites such as Amazon.
+head-only filtering, HTML truncation or rich-text conversion in the Shortcut. The
+server decodes `htmlBase64` as UTF-8 and logs a `device_html` event with only the
+byte count, encoding and whether a `<meta` tag is present. Full body content and JSON-LD are needed for sites such as Amazon.
 HTML is limited to 2 MiB UTF-8; encoded API requests to 16 MiB. Oversized input is
 rejected rather than silently cropped. Raw HTML is not stored or executed.
 
