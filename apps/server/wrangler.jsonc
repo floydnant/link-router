@@ -20,6 +20,8 @@
     "GITHUB_URL": "https://github.com/floydnant/link-router",
     "ALLOW_DEV_LOGIN": "false",
   },
+  // Preview-image copies served publicly at /media/<sha256>.<ext>; same EU jurisdiction as backups.
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "link-router-media", "jurisdiction": "eu" }],
   "d1_databases": [
     {
       "binding": "DB",

@@ -131,7 +131,9 @@ web.get('/privacy', (c) =>
           <p>
             We send captured content to the Notion workspace you choose. To build previews, the server visits
             submitted URLs and may query the page provider’s oEmbed service. Missing favicons use Google’s
-            favicon service, which receives the site hostname.
+            favicon service, which receives the site hostname. A copy of each preview image is stored and
+            served from an unlisted link-router URL, so saved pages keep their image after the original link
+            expires.
           </p>
           <p>
             We do not sell your data. Contact the operator through the project’s GitHub repository to request

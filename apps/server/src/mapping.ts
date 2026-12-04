@@ -1,6 +1,7 @@
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
 import { inferType, siteName } from './infer-type';
 import { httpUrl } from './url';
+import { instagramPostUrl } from './metadata/providers';
 export interface NotionProperty {
   id: string;
   name: string;
@@ -138,6 +139,9 @@ export function buildPagePayload(
         ],
       },
     });
+  // Notion renders the post itself; the caption below stays searchable text.
+  const embed = instagramPostUrl(request.url);
+  if (embed) children.push({ object: 'block', type: 'embed', embed: { url: embed } });
   if (meta.description)
     children.push({
       object: 'block',

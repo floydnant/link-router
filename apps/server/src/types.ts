@@ -3,6 +3,8 @@ export interface Bindings {
   CAPTURE_LIMIT?: RateLimit;
   AUTH_LIMIT?: RateLimit;
   DB: D1Database;
+  /** Copies of capture preview images, served at /media/<sha256>.<ext>. Optional in tests. */
+  MEDIA?: R2Bucket;
   PUBLIC_URL: string;
   GITHUB_URL?: string;
   NOTION_CLIENT_ID: string;

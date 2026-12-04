@@ -20,6 +20,12 @@ describe('URL normalization', () => {
     ['https://x.com/user/status/1?s=20&t=abc&q=yes', 'https://x.com/user/status/1?q=yes'],
     ['https://example.com/?si=important&s=keep&t=keep', 'https://example.com/?s=keep&si=important&t=keep'],
     ['https://notyoutube.com/path?si=keep', 'https://notyoutube.com/path?si=keep'],
+    [
+      'https://www.instagram.com/p/DQji-dPjEP7/?img_index=7&hvrq=ZG',
+      'https://www.instagram.com/p/DQji-dPjEP7',
+    ],
+    ['https://www.instagram.com/reel/Dgf07_JRL3s/?igsh=MXBr', 'https://www.instagram.com/reel/Dgf07_JRL3s'],
+    ['https://notinstagram.com/p/a?img_index=1', 'https://notinstagram.com/p/a?img_index=1'],
   ])('handles platform tracking: %s', (input, expected) => expect(normalizeUrl(input)).toBe(expected));
 });
 describe('Metascraper HTML extraction', () => {

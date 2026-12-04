@@ -7,6 +7,7 @@ import { NotionError } from './notion';
 import { Layout } from './views';
 import { api } from './api';
 import { web } from './web';
+import { serveMedia } from './media';
 export const app = new Hono<AppEnv>();
 app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
@@ -16,6 +17,7 @@ app.use('*', async (c, next) => {
   await next();
 });
 app.route('/api/v1', api);
+app.get('/media/:name', serveMedia);
 app.route('/', web);
 app.notFound((c) =>
   c.req.path.startsWith('/api/')

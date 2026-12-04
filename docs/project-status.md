@@ -19,7 +19,16 @@ matching or trimming. HTML is parsed without script execution and is never store
 Limits: 2 MiB UTF-8 HTML, 16 MiB encoded request body. The Worker uses nodejs_compat.
 
 Notion content is: favicon page icon, optional first image block, linked title,
-description and optional note quote. No page banner or empty bookmark block.
+an Instagram post embed for Instagram posts/reels, description and optional note
+quote. No page banner or empty bookmark block. Preview images are copied to the
+private EU R2 bucket `link-router-media` at capture time and served by the Worker at
+`/media/<sha256>.<ext>` (raster types only), so pages keep images after signed CDN
+URLs expire and storage does not depend on Notion.
+
+Instagram answers post pages from Cloudflare IPs with a 429 login redirect for every
+user agent. The server uses Instagram's undocumented, tokenless
+`/api/v1/oembed/` endpoint (caption, username, thumbnail) instead. It may change
+without notice; then Instagram captures fall back to URL-only unless a client sends HTML.
 Unrelated destination properties, including Done, remain untouched.
 
 ## Live demo and local state
@@ -88,6 +97,9 @@ will not appear automatically on another checkout or machine.
 - If metadata contains an image but the resulting page does not, inspect delivery
   attempts: the Notion validation retry refreshes schema and removes external
   icon/image values so the capture can still succeed.
+- Before the base64 change, the device-preview Shortcut sent Get Contents of URL
+  output as text, which Shortcuts renders to tag-free text. Instagram captures from
+  it were URL-only. Check `device_html` events (`hasMeta`) in Workers Logs after a test.
 - A failed device-side Get Contents of URL can stop the preview Shortcut before
   capture. The URL-only Shortcut is available as a simpler fallback.
 - The local Mac kills `/usr/bin/shortcuts` even for `--help`. Signing works on
