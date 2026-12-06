@@ -380,6 +380,47 @@ describe('web auth and account isolation', () => {
     expect(await decrypt(row!.access_token_enc, db.env.ENCRYPTION_KEY)).toBe('notion-secret');
     expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n')).toBe(1);
   });
+  it('reconnecting the same workspace replaces its tokens in place and keeps destinations', async () => {
+    const headers = await webSession();
+    await db.env.DB.prepare("UPDATE notion_connections SET status = 'needs_reauth' WHERE id = 'con_1'").run();
+    const start = await app.request('/app/notion/connect', { headers }, db.env);
+    const state = new URL(start.headers.get('Location')!).searchParams.get('state');
+    const stateCookie = start.headers.get('Set-Cookie')!.split(';')[0]!;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        json({
+          access_token: 'access-public',
+          refresh_token: 'refresh-public',
+          bot_id: 'bot-public',
+          workspace_id: 'workspace',
+          workspace_name: 'Workspace',
+        }),
+      ),
+    );
+    const response = await app.request(
+      `/auth/notion/callback?state=${state}&code=code`,
+      { headers: { Cookie: `${headers.Cookie}; ${stateCookie}` } },
+      db.env,
+    );
+    expect(response.headers.get('Location')).toBe('/app/settings');
+    const { results } = await db.env.DB.prepare('SELECT * FROM notion_connections').all<{
+      id: string;
+      bot_id: string;
+      status: string;
+      access_token_enc: string;
+      refresh_token_enc: string | null;
+    }>();
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ id: 'con_1', bot_id: 'bot-public', status: 'active' });
+    expect(await decrypt(results[0]!.access_token_enc, db.env.ENCRYPTION_KEY)).toBe('access-public');
+    expect(await decrypt(results[0]!.refresh_token_enc!, db.env.ENCRYPTION_KEY)).toBe('refresh-public');
+    expect(
+      await db.env.DB.prepare("SELECT connection_id FROM destinations WHERE id = 'dst_1'").first(
+        'connection_id',
+      ),
+    ).toBe('con_1');
+  });
   it('checks form origin and creates/revokes per-device keys without exposing hashes', async () => {
     const headers = await webSession();
     expect((await app.request('/app', { headers }, db.env)).status).toBe(200);
