@@ -2,6 +2,7 @@ type LogEvent =
   | { event: 'unhandled_error'; name: string }
   // Content-free diagnostics for device HTML; never log the HTML itself.
   | { event: 'device_html'; source: string; encoding: 'base64' | 'text'; bytes: number; hasMeta: boolean }
+  | { event: 'notion_revoke_failed'; connectionId: string; status: number | null }
   | { event: 'rate_limit_hit'; limiter: 'PREVIEW_LIMIT' | 'CAPTURE_LIMIT' | 'AUTH_LIMIT' }
   | {
       event: 'delivery_failed';

@@ -123,7 +123,7 @@ The extension's **Sign in** opens `/connect/extension`. Signed-out users go thro
 
 ## 4. Create the public Notion OAuth integration (connecting workspaces)
 
-This step lets signed-in users connect their own Notion workspaces. It is not a sign-in method. An operator-provisioned internal connection keeps working without it.
+This step lets signed-in users connect their own Notion workspaces. It is not a sign-in method. Production uses it; internal integrations are only for local dev login.
 
 1. In [Notion integrations](https://www.notion.so/profile/integrations), create/configure a **public** integration. Choose the required read/insert/update content and user information capabilities. Complete Notion's distribution/organization fields as requested.
 2. Set the OAuth redirect URI to exactly:
@@ -144,10 +144,10 @@ This step lets signed-in users connect their own Notion workspaces. It is not a 
 
    For local OAuth, put the same client id/secret in `.dev.vars` and ensure PUBLIC_URL matches the local registered callback.
 
-5. Sign in, open Settings → Notion connections → Connect a workspace (`/app/notion/connect`), authorize a workspace and select/share the databases you want available. The callback requires a signed-in session, attaches the connection to that account and encrypts access/refresh tokens; it never creates accounts. Connecting another workspace adds a connection. Reconnecting a workspace updates its tokens.
+5. Sign in, open Settings → Notion connections → Connect a workspace (`/app/notion/connect`), authorize a workspace and select/share the databases you want available. The callback requires a signed-in session, attaches the connection to that account and encrypts access/refresh tokens; it never creates accounts. Connecting another workspace adds a connection. Reconnecting the same workspace replaces its tokens on the existing connection, so its destinations keep working; this is also how an account moves from an internal to the public integration (share the databases again in Notion's page picker, then retire the internal integration). Settings → Notion connections → Disconnect removes a connection and its destinations (capture history stays, Notion pages are untouched) and asks Notion to revoke the token (`POST /v1/oauth/revoke`, best effort).
 6. Add a destination from the discovered **data sources**, review the mapping, and create a device key. If no sources appear, check the database's Notion connections and the integration's content permissions. Notion API requests use `Notion-Version: 2026-03-11`, data-source search/schema endpoints, and a `data_source_id` page parent.
 
-On a Notion 401, the server tries one refresh, stores the new access token (and the new refresh token, if Notion rotated it), and retries once. A persistent failure marks the connection as needing reauthorization; reconnect through Settings. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
+On a Notion 401, the server tries one refresh, stores the new access token (and the new refresh token, if Notion rotated it), and retries once. A persistent failure marks the connection as needing reauthorization; Settings lists the affected destinations, and reconnecting must pick the same workspace. A Notion 404/403 on a destination (database no longer shared with the integration) is not retried; the delivery error explains how to share it, and Settings marks the destination "No access" until a later save succeeds. Internal tokens do not have refresh tokens, so replace the local token and sign in again if it expires.
 
 ## 5. Validation and operational notes
 

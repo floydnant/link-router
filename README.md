@@ -63,11 +63,11 @@ Load `apps/extension/.output/chrome-mv3` unpacked in Arc/Chrome. Reload it after
 rebuilding. Local server development requires the ignored `.dev.vars`; follow the
 [server guide](docs/server-setup.md) before starting `pnpm --filter @link-router/server dev`.
 
-The deployed demo is https://link-router.link-router-server.workers.dev. It uses
-an operator-provisioned internal Notion connection. Web sign-in uses WorkOS
-AuthKit with closed sign-up: an operator links each sign-in to an account
-(`scripts/link-account.py`). Notion OAuth only connects workspaces to a signed-in
-account and is not yet configured in production.
+The deployed demo is https://link-router.link-router-server.workers.dev. Web
+sign-in uses WorkOS AuthKit with closed sign-up: an operator links each sign-in
+to an account (`scripts/link-account.py`). Signed-in accounts connect Notion
+workspaces through the public Notion integration (OAuth) in Settings; it only
+attaches connections and never creates accounts.
 
 ## Credentials and live data
 

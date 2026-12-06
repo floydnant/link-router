@@ -1,9 +1,11 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, Connection, Destination } from './types';
 import { id, now } from './types';
 import { AppError } from './errors';
+import { logEvent } from './log';
+import { decrypt } from './crypto';
 import { limitSignIn } from './rate-limit';
 import { Layout, Panel, Icon, formatDate } from './views';
 import {
@@ -31,10 +33,18 @@ import {
   redirectWith,
   type ExtensionAuthorization,
 } from './device-auth';
-import { exchangeToken, clientFor, NotionClient } from './notion';
+import {
+  exchangeToken,
+  clientFor,
+  NotionClient,
+  NotionError,
+  revokeToken,
+  lostAccessError,
+  lostAccessCodes,
+} from './notion';
 import { ALLOWED_TYPES, allows, autoMap, validMapping } from './mapping';
-import type { Mapping, Field } from './mapping';
-import { connectionFor, destinationFor, schemaFor } from './store';
+import type { Mapping, Field, DataSource } from './mapping';
+import { connectionFor, destinationFor, schemaFor, keepDefaultDestination, removeConnection } from './store';
 export const web = new Hono<AppEnv>();
 const FIELD_LABELS: Partial<Record<Field, string>> = {
   title: 'Title',
@@ -247,8 +257,8 @@ web.get('/auth/notion/callback', async (c) => {
     code,
     redirect_uri: publicUrl(c.env, '/auth/notion/callback'),
   });
-  await saveConnection(c.env, user.id, token);
-  return c.redirect('/app/settings');
+  const saved = await saveConnection(c.env, user.id, token);
+  return c.redirect(`/app/settings?connected=${saved.id}${saved.added ? '&added=1' : ''}`);
 });
 // Extension browser sign-in: the consent page issues a one-time code to an allowed extension.
 function ConnectExtension({ request }: { request: ExtensionAuthorization }) {
@@ -375,15 +385,93 @@ web.get('/app/notion/connect', (c) => {
   }).toString();
   return c.redirect(url.href);
 });
+async function ownConnection(c: Context<AppEnv>) {
+  const connection = await c.env.DB.prepare('SELECT * FROM notion_connections WHERE user_id = ? AND id = ?')
+    .bind(c.get('user').id, c.req.param('id'))
+    .first<Connection>();
+  if (!connection) throw new AppError(404, 'not_found', 'Connection not found.');
+  return connection;
+}
+web.get('/app/notion/connections/:id/disconnect', async (c) => {
+  const connection = await ownConnection(c);
+  const { results: destinations } = await c.env.DB.prepare(
+    'SELECT name FROM destinations WHERE user_id = ? AND connection_id = ? ORDER BY name',
+  )
+    .bind(c.get('user').id, connection.id)
+    .all<{ name: string }>();
+  const name = connection.workspace_name ?? connection.workspace_id;
+  return c.html(
+    <Layout
+      githubUrl={c.env.GITHUB_URL}
+      title={`Disconnect ${name}`}
+      intro="link-router stops writing to this workspace and forgets its access."
+      active="settings"
+      loggedIn
+    >
+      <form method="post" action={`/app/notion/connections/${connection.id}/disconnect`}>
+        <Panel
+          title="Disconnect workspace"
+          description="Capture history stays. Pages already in Notion are not touched."
+          footer={
+            <div class="actions">
+              <a class="btn btn-ghost" href="/app/settings">
+                Cancel
+              </a>
+              <button class="btn-danger">Disconnect</button>
+            </div>
+          }
+        >
+          {destinations.length ? (
+            <>
+              <p>These destinations will be removed. Devices saving to them will need another destination:</p>
+              <ul class="rows">
+                {destinations.map((d) => (
+                  <li>
+                    <span class="row-main">
+                      <span class="row-title">{d.name}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>No destinations use this workspace.</p>
+          )}
+          <p class="muted">
+            link-router also asks Notion to revoke its access. You can check or remove it in Notion under
+            Settings → Connections.
+          </p>
+        </Panel>
+      </form>
+    </Layout>,
+  );
+});
+web.post('/app/notion/connections/:id/disconnect', async (c) => {
+  const connection = await ownConnection(c);
+  if (notionOAuthConfigured(c.env)) {
+    // Best effort: an expired or internal token cannot be revoked, and access is forgotten locally anyway.
+    try {
+      await revokeToken(c.env, await decrypt(connection.access_token_enc, c.env.ENCRYPTION_KEY));
+    } catch (error) {
+      const status = error instanceof NotionError ? error.status : null;
+      logEvent({ event: 'notion_revoke_failed', connectionId: connection.id, status });
+    }
+  }
+  await removeConnection(c.env, c.get('user').id, connection.id);
+  return c.redirect('/app/settings');
+});
 web.get('/app/settings', async (c) => {
   const user = c.get('user');
   const [{ results: connections }, { results: destinations }, { results: keys }] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM notion_connections WHERE user_id = ? ORDER BY created_at')
       .bind(user.id)
       .all<Connection>(),
-    c.env.DB.prepare('SELECT * FROM destinations WHERE user_id = ? ORDER BY is_default DESC, name')
+    // The latest delivery tells whether a destination's database is still shared with link-router.
+    c.env.DB.prepare(
+      'SELECT d.*, (SELECT dl.last_error_code FROM deliveries dl WHERE dl.destination_id = d.id ORDER BY dl.updated_at DESC LIMIT 1) AS last_error_code FROM destinations d WHERE d.user_id = ? ORDER BY d.is_default DESC, d.name',
+    )
       .bind(user.id)
-      .all<Destination>(),
+      .all<Destination & { last_error_code: string | null }>(),
     c.env.DB.prepare(
       'SELECT id,name,prefix,created_at,last_used_at,revoked_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC',
     )
@@ -397,6 +485,10 @@ web.get('/app/settings', async (c) => {
         revoked_at: string | null;
       }>(),
   ]);
+  const connected = connections.find((con) => con.id === c.req.query('connected'));
+  const workspace = (con: Connection) => con.workspace_name ?? con.workspace_id;
+  const destinationNames = (con: Connection) =>
+    destinations.filter((d) => d.connection_id === con.id).map((d) => d.name);
   return c.html(
     <Layout
       githubUrl={c.env.GITHUB_URL}
@@ -406,6 +498,18 @@ web.get('/app/settings', async (c) => {
       loggedIn
     >
       <div class="stack">
+        {connected && (
+          <p class="alert alert-info" role="status">
+            {c.req.query('added')
+              ? `Connected “${workspace(connected)}”. Add a destination from its shared databases.`
+              : `Updated the connection to “${workspace(connected)}”. Its destinations keep working.`}
+            {connections
+              .filter((con) => con.status === 'needs_reauth' && con.id !== connected.id)
+              .map(
+                (con) => ` “${workspace(con)}” still needs reconnecting: choose that workspace in Notion.`,
+              )}
+          </p>
+        )}
         <Panel
           title="Destinations"
           description="Notion databases that receive your links."
@@ -426,8 +530,17 @@ web.get('/app/settings', async (c) => {
                   <a class="row-link" href={`/app/destinations/${d.id}`}>
                     <span class="row-main">
                       <span class="row-title">{d.name}</span>
-                      <span class="row-meta">Edit name and property mapping</span>
+                      <span class="row-meta">
+                        {d.last_error_code && lostAccessCodes.has(d.last_error_code)
+                          ? 'Last save failed: Notion can’t access this database. Share it with link-router.'
+                          : 'Edit name and property mapping'}
+                      </span>
                     </span>
+                    {d.last_error_code && lostAccessCodes.has(d.last_error_code) ? (
+                      <span class="badge" data-tone="danger">
+                        No access
+                      </span>
+                    ) : null}
                     {d.is_default ? (
                       <span class="badge" data-tone="accent">
                         Default
@@ -486,24 +599,42 @@ web.get('/app/settings', async (c) => {
         </Panel>
         <Panel title="Notion connections" description="Workspaces link-router can write to.">
           <ul class="rows">
-            {connections.map((con) => (
-              <li>
-                <span class="row-main">
-                  <span class="row-title">{con.workspace_name ?? con.workspace_id}</span>
-                </span>
-                {con.status === 'active' ? (
-                  <span class="badge" data-tone="success">
-                    Connected
+            {connections.map((con) => {
+              const names = destinationNames(con);
+              const used = names.length ? `Used by ${names.join(', ')}` : 'No destinations yet';
+              return (
+                <li>
+                  <span class="row-main">
+                    <span class="row-title">{workspace(con)}</span>
+                    <span class="row-meta">
+                      {con.status === 'active'
+                        ? used
+                        : `Notion authorization expired. ${
+                            names.length ? `Saving to ${names.join(', ')} fails until you reconnect. ` : ''
+                          }${notionOAuthConfigured(c.env) ? `Reconnect and choose “${workspace(con)}” in Notion.` : ''}`}
+                    </span>
                   </span>
-                ) : notionOAuthConfigured(c.env) ? (
-                  <a class="btn btn-sm btn-secondary" href="/app/notion/connect">
-                    Reconnect
+                  {con.status === 'active' ? (
+                    <span class="badge" data-tone="success">
+                      Connected
+                    </span>
+                  ) : notionOAuthConfigured(c.env) ? (
+                    <a class="btn btn-sm" href="/app/notion/connect">
+                      Reconnect
+                    </a>
+                  ) : (
+                    <span class="badge plain">Needs reconnect</span>
+                  )}
+                  <a
+                    class="btn btn-sm btn-ghost"
+                    href={`/app/notion/connections/${con.id}/disconnect`}
+                    aria-label={`Disconnect ${workspace(con)}`}
+                  >
+                    Disconnect
                   </a>
-                ) : (
-                  <span class="badge plain">Needs reconnect</span>
-                )}
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
           {notionOAuthConfigured(c.env) ? (
             <p>
@@ -722,9 +853,18 @@ web.post('/app/destinations', async (c) => {
 });
 web.get('/app/destinations/:id', async (c) => {
   const destination = await destinationFor(c.env, c.get('user').id, c.req.param('id'));
-  const connection = await connectionFor(c.env, c.get('user').id, destination.connection_id);
-  const schema = await schemaFor(c.env, destination, await clientFor(c.env, connection), true);
-  const mapping = validMapping(JSON.parse(destination.mapping_json) as Mapping, schema);
+  // An unreachable destination still renders, so it can be deleted or made non-default.
+  let schema: DataSource | null = null,
+    problem: string | null = null;
+  try {
+    const connection = await connectionFor(c.env, c.get('user').id, destination.connection_id);
+    schema = await schemaFor(c.env, destination, await clientFor(c.env, connection), true);
+  } catch (error) {
+    const known = lostAccessError(error, destination.name);
+    if (!(known instanceof AppError || known instanceof NotionError)) throw known;
+    problem = known.message;
+  }
+  const mapping = schema ? validMapping(JSON.parse(destination.mapping_json) as Mapping, schema) : null;
   return c.html(
     <Layout
       githubUrl={c.env.GITHUB_URL}
@@ -734,53 +874,60 @@ web.get('/app/destinations/:id', async (c) => {
       loggedIn
     >
       <div class="stack">
-        <form action={`/app/destinations/${destination.id}`} method="post" class="panel">
-          <header class="panel-header">
-            <div>
-              <h2>Destination settings</h2>
-              <p>Only matching property types are offered. Other Notion properties are left untouched.</p>
-            </div>
-            {destination.is_default ? (
-              <span class="badge" data-tone="accent">
-                Default
-              </span>
-            ) : null}
-          </header>
-          <div class="panel-body">
-            <div class="field">
-              <label for="name">Destination name</label>
-              <input id="name" name="name" value={destination.name} required maxlength={200} />
-            </div>
-            <div class="field">
-              <span class="label">Property mapping</span>
-              <div class="mapping">
-                {(Object.keys(ALLOWED_TYPES) as Field[]).map((field) => (
-                  <div>
-                    <label for={field}>{FIELD_LABELS[field] ?? field}</label>
-                    <select id={field} name={field}>
-                      <option value="" selected={!mapping[field]}>
-                        Skip
-                      </option>
-                      {Object.entries(schema.properties)
-                        .filter(([, prop]) => allows(field, prop))
-                        .map(([name, prop]) => (
-                          <option value={name} selected={mapping[field] === name}>
-                            {name} ({prop.type})
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                ))}
+        {problem && (
+          <Panel title="Destination unavailable">
+            <p class="alert alert-danger">{problem}</p>
+          </Panel>
+        )}
+        {schema && mapping && (
+          <form action={`/app/destinations/${destination.id}`} method="post" class="panel">
+            <header class="panel-header">
+              <div>
+                <h2>Destination settings</h2>
+                <p>Only matching property types are offered. Other Notion properties are left untouched.</p>
+              </div>
+              {destination.is_default ? (
+                <span class="badge" data-tone="accent">
+                  Default
+                </span>
+              ) : null}
+            </header>
+            <div class="panel-body">
+              <div class="field">
+                <label for="name">Destination name</label>
+                <input id="name" name="name" value={destination.name} required maxlength={200} />
+              </div>
+              <div class="field">
+                <span class="label">Property mapping</span>
+                <div class="mapping">
+                  {(Object.keys(ALLOWED_TYPES) as Field[]).map((field) => (
+                    <div>
+                      <label for={field}>{FIELD_LABELS[field] ?? field}</label>
+                      <select id={field} name={field}>
+                        <option value="" selected={!mapping[field]}>
+                          Skip
+                        </option>
+                        {Object.entries(schema.properties)
+                          .filter(([, prop]) => allows(field, prop))
+                          .map(([name, prop]) => (
+                            <option value={name} selected={mapping[field] === name}>
+                              {name} ({prop.type})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-          <div class="panel-footer">
-            <a class="btn btn-ghost" href="/app/settings">
-              Cancel
-            </a>
-            <button>Save mapping</button>
-          </div>
-        </form>
+            <div class="panel-footer">
+              <a class="btn btn-ghost" href="/app/settings">
+                Cancel
+              </a>
+              <button>Save mapping</button>
+            </div>
+          </form>
+        )}
         <Panel
           title="Manage destination"
           description="Deleting a destination preserves capture history and does not delete Notion pages."
@@ -846,9 +993,7 @@ web.post('/app/destinations/:id/delete', async (c) => {
     destination = await destinationFor(c.env, userId, c.req.param('id'));
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM destinations WHERE id = ? AND user_id = ?').bind(destination.id, userId),
-    c.env.DB.prepare(
-      'UPDATE destinations SET is_default = 1 WHERE id = (SELECT id FROM destinations WHERE user_id = ? ORDER BY created_at LIMIT 1) AND NOT EXISTS(SELECT 1 FROM destinations WHERE user_id = ? AND is_default = 1)',
-    ).bind(userId, userId),
+    keepDefaultDestination(c.env, userId),
   ]);
   return c.redirect('/app/settings');
 });
