@@ -371,7 +371,9 @@ describe('web auth and account isolation', () => {
       { headers: { Cookie: `${headers.Cookie}; ${stateCookie}` } },
       db.env,
     );
-    expect(response.headers.get('Location')).toBe('/app/settings');
+    const added = response.headers.get('Location')!;
+    expect(added).toMatch(/^\/app\/settings\?connected=con_\w+&added=1$/);
+    expect(await (await app.request(added, { headers }, db.env)).text()).toContain('Connected “Work”');
     const row = await db.env.DB.prepare(
       "SELECT user_id, access_token_enc FROM notion_connections WHERE workspace_id = 'workspace-2'",
     ).first<{ user_id: string; access_token_enc: string }>();
@@ -403,7 +405,7 @@ describe('web auth and account isolation', () => {
       { headers: { Cookie: `${headers.Cookie}; ${stateCookie}` } },
       db.env,
     );
-    expect(response.headers.get('Location')).toBe('/app/settings');
+    expect(response.headers.get('Location')).toBe('/app/settings?connected=con_1');
     const { results } = await db.env.DB.prepare('SELECT * FROM notion_connections').all<{
       id: string;
       bot_id: string;
@@ -420,6 +422,95 @@ describe('web auth and account isolation', () => {
         'connection_id',
       ),
     ).toBe('con_1');
+  });
+  it('shows which destinations a connection affects and how to reconnect it', async () => {
+    const headers = await webSession();
+    let html = await (await app.request('/app/settings', { headers }, db.env)).text();
+    expect(html).toContain('Used by Links');
+    await db.env.DB.prepare("UPDATE notion_connections SET status = 'needs_reauth'").run();
+    html = await (await app.request('/app/settings', { headers }, db.env)).text();
+    expect(html).toContain('Saving to Links fails until you reconnect');
+    expect(html).toContain('choose “Workspace” in Notion');
+    expect(html).toContain('href="/app/notion/connect"');
+  });
+  it('flags a destination that lost database access and still lets it be managed', async () => {
+    const headers = await webSession();
+    const timestamp = new Date().toISOString();
+    await db.env.DB.batch([
+      db.env.DB.prepare(
+        "INSERT INTO captures (id,user_id,url,normalized_url,tags_json,source,status,created_at) VALUES ('cap_1','usr_1','https://example.com','https://example.com','[]','api','failed',?)",
+      ).bind(timestamp),
+      db.env.DB.prepare(
+        "INSERT INTO deliveries (id,capture_id,destination_id,status,last_status,last_error_code,created_at,updated_at) VALUES ('del_1','cap_1','dst_1','failed',404,'object_not_found',?,?)",
+      ).bind(timestamp, timestamp),
+    ]);
+    const settings = await (await app.request('/app/settings', { headers }, db.env)).text();
+    expect(settings).toContain('No access');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(json({ object: 'error', code: 'object_not_found' }, 404)),
+    );
+    const page = await app.request('/app/destinations/dst_1', { headers }, db.env);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('can’t access “Links”');
+    expect(html).toContain('/app/destinations/dst_1/delete');
+    expect(html).not.toContain('Save mapping');
+  });
+  it('disconnects a workspace: revokes, removes its destinations and keeps capture history', async () => {
+    const headers = await webSession();
+    const timestamp = new Date().toISOString();
+    await db.env.DB.batch([
+      db.env.DB.prepare(
+        "INSERT INTO captures (id,user_id,url,normalized_url,tags_json,source,status,created_at) VALUES ('cap_1','usr_1','https://example.com','https://example.com','[]','api','delivered',?)",
+      ).bind(timestamp),
+      db.env.DB.prepare(
+        "INSERT INTO deliveries (id,capture_id,destination_id,status,created_at,updated_at) VALUES ('del_1','cap_1','dst_1','delivered',?,?)",
+      ).bind(timestamp, timestamp),
+    ]);
+    const confirm = await (
+      await app.request('/app/notion/connections/con_1/disconnect', { headers }, db.env)
+    ).text();
+    expect(confirm).toContain('These destinations will be removed');
+    expect(confirm).toContain('Links');
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM notion_connections').first('n')).toBe(1);
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({}, 400));
+    vi.stubGlobal('fetch', fetcher);
+    const response = await app.request(
+      '/app/notion/connections/con_1/disconnect',
+      { method: 'POST', headers },
+      db.env,
+    );
+    expect(response.headers.get('Location')).toBe('/app/settings');
+    // Revoke is attempted with the decrypted token; its failure does not block disconnecting.
+    expect(fetcher.mock.calls[0]![0]).toBe('https://api.notion.com/v1/oauth/revoke');
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body))).toEqual({ token: 'access-old' });
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM notion_connections').first('n')).toBe(0);
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM destinations').first('n')).toBe(0);
+    expect(await db.env.DB.prepare('SELECT status FROM captures').first('status')).toBe('delivered');
+    expect(
+      await db.env.DB.prepare('SELECT destination_id FROM deliveries').first('destination_id'),
+    ).toBeNull();
+  });
+  it('does not disconnect another account’s connection', async () => {
+    const headers = await webSession();
+    const timestamp = new Date().toISOString();
+    await db.env.DB.batch([
+      db.env.DB.prepare(
+        "INSERT INTO users (id,auth_subject,created_at,updated_at) VALUES ('usr_2','user_bob',?,?)",
+      ).bind(timestamp, timestamp),
+      db.env.DB.prepare(
+        "INSERT INTO notion_connections (id,user_id,workspace_id,bot_id,access_token_enc,status,created_at,updated_at) VALUES ('con_2','usr_2','w2','b2','x','active',?,?)",
+      ).bind(timestamp, timestamp),
+    ]);
+    const fetcher = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetcher);
+    expect(
+      (await app.request('/app/notion/connections/con_2/disconnect', { method: 'POST', headers }, db.env))
+        .status,
+    ).toBe(404);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await db.env.DB.prepare('SELECT COUNT(*) AS n FROM notion_connections').first('n')).toBe(2);
   });
   it('checks form origin and creates/revokes per-device keys without exposing hashes', async () => {
     const headers = await webSession();

@@ -2,7 +2,13 @@ import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
 import { AppError } from './errors';
 import { logEvent } from './log';
 import { buildPagePayload, validMapping, type Mapping } from './mapping';
-import { NotionError, transientNotionError, type NotionClient, type NotionPage } from './notion';
+import {
+  lostAccessError,
+  NotionError,
+  transientNotionError,
+  type NotionClient,
+  type NotionPage,
+} from './notion';
 import { schemaFor } from './store';
 import { now, type Bindings, type Destination } from './types';
 
@@ -21,6 +27,22 @@ export function nextAttemptAt(error: unknown, attempts: number): string | null {
 }
 
 export async function deliverPage(
+  env: Bindings,
+  destination: Destination,
+  client: NotionClient,
+  request: CaptureRequest,
+  metadata: ClientMetadata,
+  attempt: Attempt,
+  retry: boolean,
+): Promise<NotionPage> {
+  try {
+    return await createInDestination(env, destination, client, request, metadata, attempt, retry);
+  } catch (error) {
+    throw lostAccessError(error, destination.name);
+  }
+}
+
+async function createInDestination(
   env: Bindings,
   destination: Destination,
   client: NotionClient,

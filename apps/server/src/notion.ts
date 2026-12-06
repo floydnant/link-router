@@ -107,6 +107,36 @@ export async function exchangeToken(
     throw new NotionError(502, 'invalid_response', 'Notion did not return an access token.');
   return token;
 }
+/** Revokes an OAuth access token. Throws on failure; callers disconnecting locally treat it as best effort. */
+export async function revokeToken(
+  env: Pick<Bindings, 'NOTION_CLIENT_ID' | 'NOTION_CLIENT_SECRET'>,
+  token: string,
+  fetcher: Fetcher = fetch,
+): Promise<void> {
+  const response = await send(fetcher, `${BASE}/oauth/revoke`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${btoa(`${env.NOTION_CLIENT_ID}:${env.NOTION_CLIENT_SECRET}`)}`,
+      'Content-Type': 'application/json',
+      'Notion-Version': NOTION_VERSION,
+    },
+    body: JSON.stringify({ token }),
+    signal: AbortSignal.timeout(15000),
+  });
+  await response.body?.cancel();
+  if (!response.ok)
+    throw new NotionError(response.status, 'oauth_failed', `Notion revoke failed (${response.status}).`);
+}
+/** Notion answers 404/403 when the integration can no longer see a database (unshared or removed). */
+export const lostAccessCodes = new Set(['object_not_found', 'restricted_resource']);
+export function lostAccessError(error: unknown, name: string): unknown {
+  if (!(error instanceof NotionError) || !lostAccessCodes.has(error.code)) return error;
+  return new NotionError(
+    error.status,
+    error.code,
+    `Notion can’t access “${name}”. In Notion, open the database’s ••• menu → Connections and add link-router, then save again.`,
+  );
+}
 export class NotionClient {
   constructor(
     private token: string,

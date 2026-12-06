@@ -139,7 +139,6 @@ A fresh machine may not have any of these ignored files, so documentation is not
 proof that credentials are available there.
 
 Keep `ALLOW_DEV_LOGIN=false` on the public Worker and do not upload
-`DEV_NOTION_TOKEN`. The current demo account was provisioned by the operator with
-an encrypted internal connection. `WORKOS_API_KEY` is a Worker secret; the WorkOS
-client id is a public var. Public Notion OAuth is implemented but unconfigured,
-and there is no public signup. See the status document for limitations.
+`DEV_NOTION_TOKEN`. The demo account connects through the public Notion integration;
+`NOTION_CLIENT_SECRET` and `WORKOS_API_KEY` are Worker secrets, and both client ids
+are public vars. There is no public signup. See the status document for limitations.

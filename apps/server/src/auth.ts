@@ -134,12 +134,22 @@ export async function apiUser(c: Context<AppEnv>): Promise<User & { api_key_id: 
   return row;
 }
 /** Attaches (or refreshes) a Notion workspace connection for an existing account. Never creates users. */
-export async function saveConnection(env: Bindings, userId: string, token: OAuthToken): Promise<void> {
+export async function saveConnection(
+  env: Bindings,
+  userId: string,
+  token: OAuthToken,
+): Promise<{ id: string; added: boolean }> {
   if (!token.workspace_id || !token.bot_id)
     throw new AppError(502, 'upstream_error', 'Notion returned an incomplete workspace identity.');
   const timestamp = now();
-  await env.DB.prepare(
-    "INSERT INTO notion_connections (id,user_id,workspace_id,workspace_name,workspace_icon,bot_id,access_token_enc,refresh_token_enc,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'active',?,?) ON CONFLICT(user_id,workspace_id) DO UPDATE SET workspace_name=excluded.workspace_name,workspace_icon=excluded.workspace_icon,bot_id=excluded.bot_id,access_token_enc=excluded.access_token_enc,refresh_token_enc=excluded.refresh_token_enc,status='active',updated_at=excluded.updated_at",
+  // Reconnecting the same workspace keeps the connection id, so its destinations keep working.
+  const existing = await env.DB.prepare(
+    'SELECT id FROM notion_connections WHERE user_id = ? AND workspace_id = ?',
+  )
+    .bind(userId, token.workspace_id)
+    .first<{ id: string }>();
+  const row = await env.DB.prepare(
+    "INSERT INTO notion_connections (id,user_id,workspace_id,workspace_name,workspace_icon,bot_id,access_token_enc,refresh_token_enc,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'active',?,?) ON CONFLICT(user_id,workspace_id) DO UPDATE SET workspace_name=excluded.workspace_name,workspace_icon=excluded.workspace_icon,bot_id=excluded.bot_id,access_token_enc=excluded.access_token_enc,refresh_token_enc=excluded.refresh_token_enc,status='active',updated_at=excluded.updated_at RETURNING id",
   )
     .bind(
       id('con'),
@@ -153,5 +163,6 @@ export async function saveConnection(env: Bindings, userId: string, token: OAuth
       timestamp,
       timestamp,
     )
-    .run();
+    .first<{ id: string }>();
+  return { id: row!.id, added: !existing };
 }

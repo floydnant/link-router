@@ -35,8 +35,8 @@ Unrelated destination properties, including Done, remain untouched.
 
 - Worker: https://link-router.link-router-server.workers.dev
 - Cloudflare D1: `link-router`, binding `DB`; configuration is in `apps/server/wrangler.jsonc`.
-- An operator-provisioned internal Notion integration connects the private demo to
-  **My Links**. Accounts/connections/destinations/device keys exist in remote D1.
+- The demo account delivers to **My Links** through the public Notion integration.
+  Accounts/connections/destinations/device keys exist in remote D1.
 - `ALLOW_DEV_LOGIN=false` in production. The demo connection was seeded with an
   encrypted token; the local development login route was not exposed publicly.
 - Web sign-in (added 2026-11-29) uses WorkOS AuthKit, separate from Notion. Sign-up
@@ -53,8 +53,17 @@ Unrelated destination properties, including Done, remain untouched.
   Popup-initiated sign-in runs in the background worker so it can save the key after
   the popup closes; this entry path still needs a browser check. The device key page
   links the signed Shortcut installers for copy-and-paste setup on iPhone.
-- Notion OAuth now only connects workspaces to a signed-in account (`/app/notion/connect`);
-  its client credentials are still unconfigured, so the internal connection remains.
+- Public Notion OAuth is configured (2026-12-06). It only connects workspaces to a
+  signed-in account (`/app/notion/connect`). The demo account moved off its former
+  operator-provisioned internal connection by reconnecting the same workspace, which
+  replaces tokens in place (`UNIQUE(user_id, workspace_id)`) so destinations kept
+  working; a live capture was verified afterwards. Production no longer uses an
+  internal integration token.
+- Settings shows which destinations each connection serves, a reconnect hint naming
+  the workspace to choose, an updated/added notice after OAuth, and a "No access"
+  state when the latest delivery got Notion 404/403 (database not shared). Disconnect
+  removes the connection with its destinations (captures stay) and best-effort
+  revokes the token at Notion. Unreachable destinations can still be opened and deleted.
 - Source and support: https://github.com/floydnant/link-router.
 - The accepted POC and later UI work are committed in Git with the code, client
   artifacts and handoff docs. Inspect `git status` for subsequent
@@ -131,7 +140,7 @@ bulk capture, a native share app, other browsers,
 a custom domain/brand, account deletion and a public launch.
 
 Multi-user data separation and per-device keys already exist; opening sign-up,
-public Notion OAuth setup, onboarding and broader production-readiness work remain
+a Notion template for new users, onboarding and broader production-readiness work remain
 separate from this POC.
 No paid metadata provider has been configured. Do not introduce one merely to
 replace content that an existing client can already send.

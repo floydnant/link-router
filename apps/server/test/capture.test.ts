@@ -169,6 +169,22 @@ describe('capture delivery with real SQLite queries and mocked fetch', () => {
     );
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
+  it('explains lost database access and records it on the delivery', async () => {
+    const { env } = await setup();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(json({ object: 'error', code: 'object_not_found', message: 'untrusted' }, 404));
+    await expect(
+      capture(env, 'usr_1', { url: 'https://example.com', metadata: complete }, fetcher),
+    ).rejects.toMatchObject({ status: 502, message: expect.stringContaining('can’t access “Links”') });
+    const delivery = await env.DB.prepare(
+      'SELECT last_status, last_error_code, retryable, error FROM deliveries',
+    ).first<{ last_status: number; last_error_code: string; retryable: number; error: string }>();
+    expect(delivery).toMatchObject({ last_status: 404, last_error_code: 'object_not_found', retryable: 0 });
+    expect(delivery!.error).toContain('Connections');
+    expect(delivery!.error).not.toContain('untrusted');
+    expect(await env.DB.prepare('SELECT status FROM notion_connections').first('status')).toBe('active');
+  });
   it('refreshes a stale schema on validation error and drops invalid property mappings', async () => {
     const { env } = await setup();
     const changed = structuredClone(schema);
