@@ -154,7 +154,9 @@ describe('base64 device HTML from Shortcuts', () => {
   });
 
   it('rejects invalid or oversized base64', () => {
-    expect(captureSchema.safeParse({ url: post, htmlBase64: 'not base64!' }).success).toBe(false);
+    for (const htmlBase64 of ['not base64!', 'A', 'AA=', 'AAAA=', 'A===']) {
+      expect(captureSchema.safeParse({ url: post, htmlBase64 }).success).toBe(false);
+    }
     const big = Buffer.alloc(MAX_HTML_BYTES + 1, 'a').toString('base64');
     expect(captureSchema.safeParse({ url: post, htmlBase64: big }).success).toBe(false);
     const max = Buffer.alloc(MAX_HTML_BYTES, 'a').toString('base64');

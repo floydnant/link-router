@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import { MAX_HTML_BYTES } from '@link-router/shared';
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
@@ -42,7 +43,8 @@ export function decodeHtmlBase64(value: string): string | undefined {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(compact) || compact.length % 4 === 1) return;
   if (Math.floor((compact.length * 3) / 4) - (compact.match(/=/g)?.length ?? 0) > MAX_HTML_BYTES) return;
   try {
-    return new TextDecoder().decode(Uint8Array.from(atob(compact), (c) => c.charCodeAt(0)));
+    // Keep atob's strict validation, but convert large device payloads without a JS callback per byte.
+    return new TextDecoder().decode(Buffer.from(atob(compact), 'latin1'));
   } catch {
     return;
   }
