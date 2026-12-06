@@ -1,3 +1,4 @@
+import { tracing } from 'cloudflare:workers';
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
 import { AppError } from './errors';
 import { logEvent } from './log';
@@ -35,11 +36,17 @@ export async function deliverPage(
   attempt: Attempt,
   retry: boolean,
 ): Promise<NotionPage> {
-  try {
-    return await createInDestination(env, destination, client, request, metadata, attempt, retry);
-  } catch (error) {
-    throw lostAccessError(error, destination.name);
-  }
+  return tracing.enterSpan('notion.deliver', async (span) => {
+    span.setAttribute('delivery.retry', retry);
+    try {
+      return await createInDestination(env, destination, client, request, metadata, attempt, retry);
+    } catch (error) {
+      span.setStatus({ code: 'error' });
+      throw lostAccessError(error, destination.name);
+    } finally {
+      span.setAttribute('delivery.attempts', attempt.attempts);
+    }
+  });
 }
 
 async function createInDestination(

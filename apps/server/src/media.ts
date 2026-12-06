@@ -1,3 +1,4 @@
+import { tracing } from 'cloudflare:workers';
 import type { Context } from 'hono';
 import type { AppEnv, Bindings } from './types';
 import type { Fetcher } from './metadata/fetch';
@@ -52,30 +53,44 @@ export async function storeImage(
   imageUrl: string,
   fetcher: Fetcher = fetch,
 ): Promise<string | undefined> {
-  if (!env.MEDIA || !httpUrl(imageUrl)) return;
-  const base = env.PUBLIC_URL.replace(/\/+$/, '');
-  if (imageUrl.startsWith(`${base}/media/`)) return imageUrl;
-  try {
-    const response = await fetcher(imageUrl, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(8000),
-      headers: { 'User-Agent': USER_AGENT, Accept: 'image/*' },
-    });
-    const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
-    const ext = TYPES[type];
-    if (!response.ok || !ext || Number(response.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) {
-      await response.body?.cancel();
+  return tracing.enterSpan('media.store', async (span) => {
+    span.setAttribute('media.outcome', 'skipped');
+    if (!env.MEDIA || !httpUrl(imageUrl)) return;
+    const base = env.PUBLIC_URL.replace(/\/+$/, '');
+    if (imageUrl.startsWith(`${base}/media/`)) {
+      span.setAttribute('media.outcome', 'existing');
+      return imageUrl;
+    }
+    try {
+      const response = await fetcher(imageUrl, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8000),
+        headers: { 'User-Agent': USER_AGENT, Accept: 'image/*' },
+      });
+      const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+      const ext = TYPES[type];
+      if (!response.ok || !ext || Number(response.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) {
+        span.setAttribute('media.outcome', 'rejected');
+        await response.body?.cancel();
+        return;
+      }
+      const bytes = await readBytes(response, MAX_IMAGE_BYTES);
+      if (!bytes?.length) {
+        span.setAttribute('media.outcome', 'rejected');
+        return;
+      }
+      span.setAttribute('media.bytes', bytes.length);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const name = `${[...digest].map((b) => b.toString(16).padStart(2, '0')).join('')}.${ext}`;
+      await env.MEDIA.put(`img/${name}`, bytes, { httpMetadata: { contentType: type } });
+      span.setAttribute('media.outcome', 'stored');
+      return `${base}/media/${name}`;
+    } catch {
+      span.setAttribute('media.outcome', 'failed');
+      span.setStatus({ code: 'error' });
       return;
     }
-    const bytes = await readBytes(response, MAX_IMAGE_BYTES);
-    if (!bytes?.length) return;
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-    const name = `${[...digest].map((b) => b.toString(16).padStart(2, '0')).join('')}.${ext}`;
-    await env.MEDIA.put(`img/${name}`, bytes, { httpMetadata: { contentType: type } });
-    return `${base}/media/${name}`;
-  } catch {
-    return;
-  }
+  });
 }
 
 /** GET /media/:name serves stored images publicly; destinations such as Notion load them by URL. */
