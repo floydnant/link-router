@@ -1,3 +1,4 @@
+import { tracing } from 'cloudflare:workers';
 import type { CaptureRequest, ClientMetadata } from '@link-router/shared';
 import { MAX_HTML_BYTES, shortTitle } from '@link-router/shared';
 import { extractMetadata } from './extract';
@@ -109,37 +110,42 @@ export async function resolveMetadata(
   request: CaptureRequest,
   fetcher: Fetcher = fetch,
 ): Promise<ClientMetadata> {
-  let fetched: ClientMetadata = {};
-  // Device fetches can succeed when a site blocks requests from cloud datacenters.
-  // Parse the submitted HTML against the saved URL; never execute its scripts.
-  const shared = request.html ? contentMetadata(await extractMetadata(request.url, request.html)) : {};
-  const client = mergeMetadata(shared, contentMetadata(request.metadata ?? {}));
-  // A usable client page is authoritative; do not refetch it from another session.
-  if (
-    !(request.html && (shared.title || shared.image || shared.description)) &&
-    !(client.title && (client.image || client.description) && client.favicon)
-  ) {
-    try {
-      fetched = await fetchMetadata(request.url, fetcher);
-    } catch {
-      /* URL-only capture still succeeds */
+  return tracing.enterSpan('metadata.resolve', async (span) => {
+    span.setAttribute('metadata.input', request.html ? 'html' : request.metadata ? 'client' : 'url');
+    span.setAttribute('metadata.remote_fetch', false);
+    let fetched: ClientMetadata = {};
+    // Device fetches can succeed when a site blocks requests from cloud datacenters.
+    // Parse the submitted HTML against the saved URL; never execute its scripts.
+    const shared = request.html ? contentMetadata(await extractMetadata(request.url, request.html)) : {};
+    const client = mergeMetadata(shared, contentMetadata(request.metadata ?? {}));
+    // A usable client page is authoritative; do not refetch it from another session.
+    if (
+      !(request.html && (shared.title || shared.image || shared.description)) &&
+      !(client.title && (client.image || client.description) && client.favicon)
+    ) {
+      span.setAttribute('metadata.remote_fetch', true);
+      try {
+        fetched = await fetchMetadata(request.url, fetcher);
+      } catch {
+        /* URL-only capture still succeeds */
+      }
     }
-  }
-  const url = new URL(request.url);
-  const fallback: ClientMetadata = {
-    title: url.hostname + (url.pathname === '/' ? '' : url.pathname),
-    favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=128`,
-  };
-  const page = mergeMetadata(fallback, fetched, client);
-  const result = mergeMetadata(page, request.title ? { title: request.title } : {});
-  // Keep the page's full title; a preview already carries it, otherwise this is it.
-  result.originalTitle = page.originalTitle ?? page.title;
-  // An edited title is kept as typed; extracted ones (often whole captions) are shortened.
-  if (!request.title && result.title) result.title = shortTitle(result.title);
-  for (const field of ['image', 'favicon', 'canonicalUrl'] as const) {
-    if (result[field] && !httpUrl(result[field])) delete result[field];
-  }
-  // .ico icons are unreliable in Notion; use Google's PNG conversion instead.
-  if (!result.favicon || /\.ico(?:[?#]|$)/i.test(result.favicon)) result.favicon = fallback.favicon;
-  return result;
+    const url = new URL(request.url);
+    const fallback: ClientMetadata = {
+      title: url.hostname + (url.pathname === '/' ? '' : url.pathname),
+      favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=128`,
+    };
+    const page = mergeMetadata(fallback, fetched, client);
+    const result = mergeMetadata(page, request.title ? { title: request.title } : {});
+    // Keep the page's full title; a preview already carries it, otherwise this is it.
+    result.originalTitle = page.originalTitle ?? page.title;
+    // An edited title is kept as typed; extracted ones (often whole captions) are shortened.
+    if (!request.title && result.title) result.title = shortTitle(result.title);
+    for (const field of ['image', 'favicon', 'canonicalUrl'] as const) {
+      if (result[field] && !httpUrl(result[field])) delete result[field];
+    }
+    // .ico icons are unreliable in Notion; use Google's PNG conversion instead.
+    if (!result.favicon || /\.ico(?:[?#]|$)/i.test(result.favicon)) result.favicon = fallback.favicon;
+    return result;
+  });
 }

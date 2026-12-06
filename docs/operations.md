@@ -4,6 +4,14 @@ Pull requests run the [quality workflow](../.github/workflows/quality.yml) with 
 
 The extension is distributed unpacked. Before publishing to the Chrome Web Store, verify the listing's extension ID and public key and configure the corresponding sign-in redirect in `EXTENSION_IDS`. Store publishing and publisher credentials are outside the deploy workflow.
 
+## Worker diagnostics
+
+The Worker configuration enables invocation logs and traces with 100% trace sampling for the current low traffic. After deployment, view total CPU and wall time in invocation records under **Workers & Pages → link-router → Observability**. Historical CPU percentiles are also available under **Metrics → CPU Time per execution**, independently of log collection.
+
+Custom spans group capture work into `metadata.resolve`, `metadata.extract`, `media.store` and `notion.deliver`. The same `notion.deliver` span also covers scheduled delivery retries. Automatic fetch, D1 and R2 spans nest within these phases. Custom attributes contain only input categories, byte/field counts, retry information and outcomes; they do not include HTML, URLs, titles, notes or tokens.
+
+Computation-only spans can report 0 ms because the Worker clock advances with I/O. Use invocation CPU totals and CPU profiling to investigate parsing costs, rather than treating a zero-length extraction span as free. Traces have seven-day retention and share observability ingestion/storage allowances with logs; reduce `observability.traces.head_sampling_rate` if traffic grows. See [custom spans](https://developers.cloudflare.com/workers/observability/traces/custom-spans/), [timing limitations](https://developers.cloudflare.com/workers/observability/traces/known-limitations/) and [observability pricing](https://developers.cloudflare.com/observability/pricing/).
+
 ## One-time setup
 
 1. In GitHub **Settings → Environments**, create `production` and `backup`. For **each**, select **Selected branches and tags** and add only a **branch** rule for `main`. Store tokens and secret keys as environment secrets; the account id and R2 access key id are non-secret environment variables.

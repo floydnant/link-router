@@ -1,3 +1,5 @@
+import { tracing } from 'cloudflare:workers';
+import { Buffer } from 'node:buffer';
 import metascraper from 'metascraper';
 import { load } from 'cheerio';
 import amazon from 'metascraper-amazon';
@@ -38,42 +40,48 @@ const scrape = metascraper([
 ]);
 
 export async function extractMetadata(url: string, html: string): Promise<ClientMetadata> {
-  try {
-    if (!httpUrl(url)) return {};
-    const htmlDom = load(html, { baseURI: url });
-    // Metascraper flattens a root @graph, but not @graph entries inside a root array.
-    // Normalize that representation; the library still owns field extraction.
-    htmlDom('script[type="application/ld+json"]').each((_, element) => {
-      try {
-        const value: unknown = JSON.parse(htmlDom(element).text());
-        if (Array.isArray(value)) {
-          const flattened = value.flatMap((node) =>
-            node && typeof node === 'object' && Array.isArray(node['@graph']) ? node['@graph'] : [node],
-          );
-          htmlDom(element).text(JSON.stringify(flattened));
+  return tracing.enterSpan('metadata.extract', async (span) => {
+    if (span.isTraced) span.setAttribute('html.bytes', Buffer.byteLength(html, 'utf8'));
+    try {
+      if (!httpUrl(url)) return {};
+      const htmlDom = load(html, { baseURI: url });
+      // Metascraper flattens a root @graph, but not @graph entries inside a root array.
+      // Normalize that representation; the library still owns field extraction.
+      htmlDom('script[type="application/ld+json"]').each((_, element) => {
+        try {
+          const value: unknown = JSON.parse(htmlDom(element).text());
+          if (Array.isArray(value)) {
+            const flattened = value.flatMap((node) =>
+              node && typeof node === 'object' && Array.isArray(node['@graph']) ? node['@graph'] : [node],
+            );
+            htmlDom(element).text(JSON.stringify(flattened));
+          }
+        } catch {
+          /* Malformed JSON-LD is handled by the library's fallback rules. */
         }
-      } catch {
-        /* Malformed JSON-LD is handled by the library's fallback rules. */
-      }
-    });
-    const data = await scrape({ url, htmlDom, validateUrl: false });
-    const result: ClientMetadata = {
-      title: data.title,
-      description: data.description,
-      image: data.image && httpUrl(data.image, url),
-      favicon: data.logo && httpUrl(data.logo, url),
-      siteName: data.publisher,
-      canonicalUrl: data.url && httpUrl(data.url, url),
-      author: data.author,
-      publishedAt: data.date,
-      lang: data.lang,
-      ogType: data.ogType,
-    };
-    return Object.fromEntries(
-      Object.entries(result).filter(([, value]) => typeof value === 'string' && value.trim()),
-    );
-  } catch {
-    // Malformed markup must not prevent a URL-only capture.
-    return {};
-  }
+      });
+      const data = await scrape({ url, htmlDom, validateUrl: false });
+      const result: ClientMetadata = {
+        title: data.title,
+        description: data.description,
+        image: data.image && httpUrl(data.image, url),
+        favicon: data.logo && httpUrl(data.logo, url),
+        siteName: data.publisher,
+        canonicalUrl: data.url && httpUrl(data.url, url),
+        author: data.author,
+        publishedAt: data.date,
+        lang: data.lang,
+        ogType: data.ogType,
+      };
+      const metadata = Object.fromEntries(
+        Object.entries(result).filter(([, value]) => typeof value === 'string' && value.trim()),
+      );
+      span.setAttribute('metadata.fields', Object.keys(metadata).length);
+      return metadata;
+    } catch {
+      span.setStatus({ code: 'error' });
+      // Malformed markup must not prevent a URL-only capture.
+      return {};
+    }
+  });
 }
